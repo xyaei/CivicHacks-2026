@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { lazy, Suspense, useState, type ReactNode } from "react";
 import { motion } from "motion/react";
 import { Navigation } from "./components/Navigation";
 import { MetricsBar } from "./components/MetricsBar";
@@ -6,20 +6,25 @@ import { FilterBar } from "./components/FilterBar";
 import { BailHeatmap } from "./components/BailHeatmap";
 import { BailDistribution } from "./components/BailDistribution";
 import { JudgesSection } from "./components/JudgesSection";
-import { GeminiChat } from "./components/GeminiChat";
 import { SolanaAuditFeed } from "./components/SolanaAuditFeed";
-import { JudgeLogin } from "./components/JudgeLogin";
-import { JudgeDashboard } from "./components/JudgeDashboard";
 import { useLanguage } from "./LanguageContext";
 
-const FADE_IN = { initial: { opacity: 0, y: 10 }, animate: { opacity: 1, y: 0 }, transition: { duration: 0.4, ease: "easeOut" as const } };
+const GeminiChat = lazy(() => import("./components/GeminiChat").then((m) => ({ default: m.GeminiChat })));
+const JudgeLogin = lazy(() => import("./components/JudgeLogin").then((m) => ({ default: m.JudgeLogin })));
+const JudgeDashboard = lazy(() => import("./components/JudgeDashboard").then((m) => ({ default: m.JudgeDashboard })));
 
-function FadeIn({ delay = 0, className, children }: { delay?: number; className?: string; children: React.ReactNode }) {
+const FADE_IN = { initial: { opacity: 0, y: 6 }, animate: { opacity: 1, y: 0 }, transition: { duration: 0.18, ease: "easeOut" as const } };
+
+function FadeIn({ delay = 0, className, children }: { delay?: number; className?: string; children: ReactNode }) {
   return (
     <motion.div className={className} {...FADE_IN} transition={{ ...FADE_IN.transition, delay }}>
       {children}
     </motion.div>
   );
+}
+
+function ViewFallback() {
+  return <div className="min-h-screen bg-gray-100" />;
 }
 
 export default function App() {
@@ -42,31 +47,43 @@ export default function App() {
   };
 
   if (isLoggedIn && loggedInJudge) {
-    return <JudgeDashboard judgeName={loggedInJudge} onLogout={handleLogout} />;
+    return (
+      <Suspense fallback={<ViewFallback />}>
+        <JudgeDashboard judgeName={loggedInJudge} onLogout={handleLogout} />
+      </Suspense>
+    );
   }
   if (showLogin) {
-    return <JudgeLogin onBack={() => setShowLogin(false)} onLogin={handleLogin} />;
+    return (
+      <Suspense fallback={<ViewFallback />}>
+        <JudgeLogin onBack={() => setShowLogin(false)} onLogin={handleLogin} />
+      </Suspense>
+    );
   }
 
   const regionTab = (r: "massachusetts" | "boston") =>
-    region === r ? 'bg-gray-900 text-white' : 'bg-white text-gray-700 hover:bg-gray-50';
+    region === r ? "bg-gray-900 text-white" : "bg-white text-gray-700 hover:bg-gray-50";
 
   return (
     <motion.div
       className="min-h-screen bg-gray-100"
       initial={{ opacity: 0 }}
       animate={{ opacity: 1 }}
-      transition={{ duration: 0.4, ease: "easeOut" }}
+      transition={{ duration: 0.18, ease: "easeOut" }}
     >
       <Navigation onJudgeLoginClick={() => setShowLogin(true)} onChatClick={() => setChatOpen(true)} />
-      <GeminiChat open={chatOpen} onOpenChange={setChatOpen} />
+      {chatOpen && (
+        <Suspense fallback={null}>
+          <GeminiChat open={chatOpen} onOpenChange={setChatOpen} />
+        </Suspense>
+      )}
 
-      <div className="mx-auto max-w-[1440px] px-8 py-8">
-        <div className="flex gap-6">
-          <div className="flex-1">
-            <FadeIn delay={0.1} className="mb-6">
+      <div className="mx-auto max-w-[1440px] px-4 py-6 md:px-8 md:py-8">
+        <div className="flex flex-col gap-6 lg:flex-row">
+          <div className="min-w-0 flex-1">
+            <FadeIn className="mb-6">
               <div className="mb-4">
-                <h1 className="text-3xl font-semibold text-gray-900 tracking-tight mb-2">
+                <h1 className="mb-2 text-2xl font-semibold tracking-tight text-gray-900 md:text-3xl">
                   {t("app_title")}
                 </h1>
                 <p className="text-gray-600">
@@ -75,19 +92,19 @@ export default function App() {
               </div>
             </FadeIn>
 
-            <FadeIn delay={0.15}>
+            <FadeIn delay={0.04}>
               <FilterBar dateRange={dateRange} onDateRangeChange={setDateRange} />
             </FadeIn>
 
-            <FadeIn delay={0.2}>
+            <FadeIn delay={0.06}>
               <MetricsBar dateRange={dateRange} />
             </FadeIn>
 
-            <FadeIn delay={0.25} className="mb-6">
+            <FadeIn delay={0.08} className="mb-6">
               <div className="inline-flex overflow-hidden rounded-sm border border-gray-300 shadow-sm">
                 <button
                   onClick={() => setRegion("massachusetts")}
-                  className={`px-6 py-2.5 text-sm font-medium transition-colors border-r border-gray-300 ${regionTab("massachusetts")}`}
+                  className={`border-r border-gray-300 px-6 py-2.5 text-sm font-medium transition-colors ${regionTab("massachusetts")}`}
                 >
                   {t("app_massachusetts")}
                 </button>
@@ -100,20 +117,20 @@ export default function App() {
               </div>
             </FadeIn>
 
-            <FadeIn delay={0.3} className="mb-6">
+            <FadeIn delay={0.1} className="mb-6">
               <BailHeatmap region={region} dateRange={dateRange} />
             </FadeIn>
 
-            <FadeIn delay={0.35} className="min-h-[400px]">
+            <FadeIn delay={0.12} className="min-h-[400px]">
               <BailDistribution dateRange={dateRange} />
             </FadeIn>
 
-            <FadeIn delay={0.4} className="mt-6">
+            <FadeIn delay={0.14} className="mt-6">
               <JudgesSection />
             </FadeIn>
           </div>
 
-          <FadeIn delay={0.2} className="shrink-0">
+          <FadeIn delay={0.06} className="w-full shrink-0 lg:w-72">
             <SolanaAuditFeed />
           </FadeIn>
         </div>

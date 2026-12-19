@@ -2,8 +2,6 @@ import { useState, useEffect, useRef } from "react";
 import { motion } from "motion/react";
 import { Download, Info, LogOut } from "lucide-react";
 import { LineChart, Line, BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip as RechartsTooltip, ResponsiveContainer } from "recharts";
-import { jsPDF } from "jspdf";
-import { toPng } from "html-to-image";
 import { fetchJudgeStats } from "../api";
 import { useLanguage } from "../LanguageContext";
 
@@ -73,6 +71,10 @@ export function JudgeDashboard({ judgeName, onLogout }: JudgeDashboardProps) {
     setPdfExporting(true);
     try {
       await new Promise((r) => setTimeout(r, 400));
+      const [{ toPng }, { jsPDF }] = await Promise.all([
+        import("html-to-image"),
+        import("jspdf"),
+      ]);
       const dataUrl = await toPng(el, {
         cacheBust: true,
         pixelRatio: 2,

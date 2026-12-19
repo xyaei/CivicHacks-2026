@@ -126,12 +126,21 @@ def _date_in_range(file_date_str, days: int | None, today: datetime) -> bool:
     return d.date() >= start
 
 
+_CSV_ROWS: list[dict] | None = None
+
+
 def _load_csv():
+    """Parse the CSV once per process; the file is static in this repo."""
+    global _CSV_ROWS
+    if _CSV_ROWS is not None:
+        return _CSV_ROWS
     path = Path(__file__).resolve().parent.parent.parent / "query_result_cleaned.csv"
     if not path.exists():
-        return []
+        _CSV_ROWS = []
+        return _CSV_ROWS
     with open(path, newline="", encoding="utf-8") as f:
-        return list(csv.DictReader(f))
+        _CSV_ROWS = list(csv.DictReader(f))
+    return _CSV_ROWS
 
 
 def get_recent_record_ids(limit: int = 10) -> list[str]:

@@ -119,6 +119,7 @@ export async function fetchOutliers(): Promise<
 export const RECENT_RECORDS_LIMIT = 10;
 
 export interface FundStatus {
+  available?: boolean;
   fund_address?: string;
   balance_sol?: number;
   total_contributed?: number;
@@ -145,6 +146,17 @@ const KNOWN_SIGNATURES: Record<string, string> = {
 export async function fetchRecentRecordIds(limit = RECENT_RECORDS_LIMIT): Promise<string[]> {
   const data = await request(`/analytics/recent-record-ids?limit=${limit}`);
   return Array.isArray(data?.record_ids) ? data.record_ids : [];
+}
+
+export interface AuditFeedRecord {
+  record_id: string;
+  signature: string;
+  timestamp: string;
+}
+
+export async function fetchAuditFeed(limit = RECENT_RECORDS_LIMIT): Promise<AuditFeedRecord[]> {
+  const data = await request(`/analytics/audit-feed?limit=${limit}`);
+  return Array.isArray(data?.records) ? data.records : [];
 }
 
 export async function fetchVerifyRecord(recordId: string): Promise<VerifyRecordResult> {

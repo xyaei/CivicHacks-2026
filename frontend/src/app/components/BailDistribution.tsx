@@ -10,6 +10,7 @@ import {
   Cell,
 } from "recharts";
 import { fetchDistribution, fetchDistributionByCategory, type DistributionByCategoryEntry } from "../api";
+import { useLanguage } from "../LanguageContext";
 
 const COLORS = [
   "#93c5fd",
@@ -30,6 +31,7 @@ interface BailDistributionProps {
 }
 
 export function BailDistribution({ dateRange }: BailDistributionProps) {
+  const { t } = useLanguage();
   const [data, setData] = useState<DistributionEntry[]>([]);
   const [byCategory, setByCategory] = useState<DistributionByCategoryEntry[]>([]);
   const [error, setError] = useState<string | null>(null);
@@ -83,10 +85,10 @@ export function BailDistribution({ dateRange }: BailDistributionProps) {
       <div className="bg-white rounded-sm border border-gray-300 shadow-sm h-full flex flex-col min-h-[400px]">
         <div className="border-b border-gray-300 px-6 py-4">
           <h3 className="text-lg font-semibold text-gray-900 tracking-tight">
-            Bail Distribution
+            {t("dist_title")}
           </h3>
           <p className="text-sm text-gray-600 mt-1">
-            Number of cases by bail amount range
+            {t("dist_subtitle")}
           </p>
         </div>
         <div className="flex-1 p-6 flex items-center justify-center animate-pulse">
@@ -101,10 +103,10 @@ export function BailDistribution({ dateRange }: BailDistributionProps) {
       <div className="bg-white rounded-sm border border-gray-300 shadow-sm flex flex-col min-h-[320px]">
         <div className="border-b border-gray-300 px-6 py-4">
           <h3 className="text-lg font-semibold text-gray-900 tracking-tight">
-            Bail Distribution (overall)
+            {t("dist_title")}
           </h3>
           <p className="text-sm text-gray-600 mt-1">
-            Number of cases by bail amount range
+            {t("dist_subtitle")}
           </p>
         </div>
         <div className="flex-1 p-6 min-h-[280px]">
@@ -140,10 +142,10 @@ export function BailDistribution({ dateRange }: BailDistributionProps) {
         <div className="bg-white rounded-sm border border-gray-300 shadow-sm flex flex-col">
           <div className="border-b border-gray-300 px-6 py-4">
             <h3 className="text-lg font-semibold text-gray-900 tracking-tight">
-              By crime category
+              {t("dist_byCategory")}
             </h3>
             <p className="text-sm text-gray-600 mt-1">
-              Case counts by category
+              {t("dist_caseCounts")}
             </p>
           </div>
           <div className="p-6">

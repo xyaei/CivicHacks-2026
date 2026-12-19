@@ -26,6 +26,7 @@ export function JudgeLogin({ onBack, onLogin }: JudgeLoginProps) {
   const [judges, setJudges] = useState<string[]>([]);
   const [loading, setLoading] = useState(true);
   const [otherName, setOtherName] = useState("");
+  const [filter, setFilter] = useState("");
 
   useEffect(() => {
     fetchJudges()
@@ -56,18 +57,29 @@ export function JudgeLogin({ onBack, onLogin }: JudgeLoginProps) {
             ) : judges.length === 0 ? (
               <p className="text-sm text-amber-600 text-center py-8">{t("judgeLogin_noJudges")}</p>
             ) : (
-              <div className="overflow-y-auto rounded-lg border border-gray-200" style={{ maxHeight: JUDGE_LIST_MAX_HEIGHT }}>
-                {judges.map((name) => (
-                  <button
-                    key={name}
-                    type="button"
-                    onClick={() => onLogin(name)}
-                    className="w-full text-left px-4 py-2.5 text-sm font-medium text-gray-700 hover:bg-gray-100 border-b border-gray-100 last:border-b-0 transition-colors"
-                  >
-                    {name}
-                  </button>
-                ))}
-              </div>
+              <>
+                <input
+                  type="search"
+                  value={filter}
+                  onChange={(e) => setFilter(e.target.value)}
+                  placeholder={t("judges_filterPlaceholder")}
+                  className="mb-3 w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-gray-400 focus:ring-2 focus:ring-gray-400"
+                />
+                <div className="overflow-y-auto rounded-lg border border-gray-200" style={{ maxHeight: JUDGE_LIST_MAX_HEIGHT }}>
+                  {judges
+                    .filter((name) => name.toLowerCase().includes(filter.trim().toLowerCase()))
+                    .map((name) => (
+                    <button
+                      key={name}
+                      type="button"
+                      onClick={() => onLogin(name)}
+                      className="w-full text-left px-4 py-2.5 text-sm font-medium text-gray-700 hover:bg-gray-100 border-b border-gray-100 last:border-b-0 transition-colors"
+                    >
+                      {name}
+                    </button>
+                  ))}
+                </div>
+              </>
             )}
             {judges.length > 0 && (
               <p className="text-center text-xs text-gray-500 mt-3">

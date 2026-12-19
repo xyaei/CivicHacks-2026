@@ -9,6 +9,12 @@ from typing import Optional
 
 from app.db import bail_collection
 from app.services.crime_categories import categorize, CATEGORY_ORDER
+from app.services.csv_heatmap import (
+    BOSTON_ORDER,
+    COUNTIES_ORDER,
+    COURT_TO_BOSTON,
+    COURT_TO_COUNTY,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -114,8 +120,11 @@ def get_distribution(date_range: str):
         pipeline = [{"$match": match}] if match else []
         # Coerce bond to double so string/number mix doesn't break $bucket
         pipeline.append({
+            "$match": {"bond": {"$ne": None}},
+        })
+        pipeline.append({
             "$addFields": {
-                "bondNum": {"$convert": {"input": "$bond", "to": "double", "onError": 0, "onNull": 0}},
+                "bondNum": {"$convert": {"input": "$bond", "to": "double", "onError": -1, "onNull": -1}},
             }
         })
         pipeline.append({
@@ -125,7 +134,8 @@ def get_distribution(date_range: str):
             "$bucket": {
                 "groupBy": "$bondNum",
                 "boundaries": DISTRIBUTION_BOUNDS,
-                "default": 50000,
+                # Must be >= highest boundary; fold overflow into the $50K+ label.
+                "default": 1_000_000,
                 "output": {"count": {"$sum": 1}},
             }
         })
@@ -133,6 +143,7 @@ def get_distribution(date_range: str):
         buckets = {}
         for r in cur:
             buckets[r["_id"]] = buckets.get(r["_id"], 0) + r["count"]
+        buckets[50000] = buckets.get(50000, 0) + buckets.pop(1_000_000, 0)
         return [
             {"range": bound_to_label[b], "count": buckets.get(b, 0)}
             for b in [0, 2000, 5000, 10000, 25000, 50000]
@@ -167,8 +178,9 @@ def get_distribution_by_category(date_range: str) -> list:
         match = _date_range_filter(days)
         pipeline = [{"$match": match}] if match else []
         pipeline.extend([
+            {"$match": {"bond": {"$ne": None}}},
             {"$addFields": {
-                "bondNum": {"$convert": {"input": "$bond", "to": "double", "onError": 0, "onNull": 0}},
+                "bondNum": {"$convert": {"input": "$bond", "to": "double", "onError": -1, "onNull": -1}},
                 "crime": {"$ifNull": ["$crime_committed", {"$ifNull": ["$crime", ""]}]},
             }},
             {"$match": {"bondNum": {"$gte": 0}}},
@@ -412,3 +424,122 @@ def get_judge_stats(judge: str, date_range: str = "all"):
     except Exception:
         logger.exception("get_judge_stats failed")
         return {"bailComparison": [], "trendData": [], "judge": judge}
+
+
+def _normalize_court(value: str) -> str:
+    return (value or "").strip().lower()
+
+
+def _map_court(court: str, mapping: dict[str, str]) -> str:
+    court = _normalize_court(court)
+    if not court:
+        return ""
+    for key, name in sorted(mapping.items(), key=lambda item: -len(item[0])):
+        if key in court:
+            return name
+    return ""
+
+
+def _require_collection():
+    if bail_collection is None:
+        raise RuntimeError("MongoDB is unavailable")
+    return bail_collection
+
+
+def get_heatmap(date_range: str) -> dict:
+    """Median bail by county and Boston neighborhood from Mongo court fields."""
+    coll = _require_collection()
+    days_map = {"30d": 30, "90d": 90, "6m": 180, "1y": 365, "2y": 730, "all": None}
+    days = days_map.get(date_range, None)
+    match = _date_range_filter(days)
+    pipeline = [{"$match": match}] if match else []
+    pipeline.extend([
+        {"$match": {"bond": {"$ne": None}}},
+        {"$addFields": {
+            "bondNum": {"$convert": {"input": "$bond", "to": "double", "onError": -1, "onNull": -1}},
+            "court": {"$ifNull": ["$court_division", {"$ifNull": ["$court_location", ""]}]},
+        }},
+        {"$match": {"bondNum": {"$gte": 0}}},
+        {"$group": {"_id": "$court", "bonds": {"$push": "$bondNum"}}},
+    ])
+    by_county: dict[str, list] = {name: [] for name in COUNTIES_ORDER}
+    by_boston: dict[str, list] = {name: [] for name in BOSTON_ORDER}
+    for row in coll.aggregate(pipeline):
+        court = row.get("_id") or ""
+        bonds = _numeric_bonds(row.get("bonds") or [])
+        if not bonds:
+            continue
+        county = _map_court(court, COURT_TO_COUNTY)
+        if county in by_county:
+            by_county[county].extend(bonds)
+        boston = _map_court(court, COURT_TO_BOSTON)
+        if boston in by_boston:
+            by_boston[boston].extend(bonds)
+
+    def med(vals):
+        return int(round(statistics.median(vals), 2)) if vals else 0
+
+    return {
+        "massachusetts": [{"name": name, "medianBail": med(by_county[name])} for name in COUNTIES_ORDER],
+        "boston": [{"name": name, "medianBail": med(by_boston[name])} for name in BOSTON_ORDER],
+    }
+
+
+def _record_id_value(raw_id) -> str:
+    return f"MA-{raw_id}"
+
+
+def parse_record_id(record_id: str):
+    text = str(record_id or "").strip()
+    if text.upper().startswith("MA-"):
+        text = text[3:]
+    try:
+        return int(text)
+    except (TypeError, ValueError):
+        return text
+
+
+def get_recent_record_ids(limit: int = 10) -> list[str]:
+    """Most recent case ids from Mongo, newest first."""
+    coll = _require_collection()
+    docs = coll.find({"id": {"$exists": True}}, {"_id": 0, "id": 1}).sort([("file_date", -1), ("id", -1)]).limit(limit)
+    return [_record_id_value(doc["id"]) for doc in docs if doc.get("id") is not None]
+
+
+def lookup_case(record_id: str) -> dict | None:
+    coll = _require_collection()
+    parsed = parse_record_id(record_id)
+    query = {"$or": [{"id": parsed}, {"record_id": record_id}, {"record_id": f"MA-{parsed}"}]}
+    return coll.find_one(query, {"_id": 0, "id": 1, "solana_tx": 1, "solana_hash": 1, "file_date": 1, "record_id": 1})
+
+
+def get_audit_feed(limit: int = 10) -> list[dict]:
+    """Newest certified cases first; fill with recent cases if needed."""
+    coll = _require_collection()
+    projection = {"_id": 0, "id": 1, "solana_tx": 1, "solana_hash": 1, "file_date": 1}
+    signed = list(
+        coll.find(
+            {"id": {"$exists": True}, "solana_tx": {"$nin": [None, ""]}},
+            projection,
+        ).sort([("file_date", -1), ("id", -1)]).limit(limit)
+    )
+    docs = signed
+    if len(docs) < limit:
+        seen = {doc.get("id") for doc in docs}
+        extra = coll.find({"id": {"$exists": True}}, projection).sort([("file_date", -1), ("id", -1)]).limit(limit * 3)
+        for doc in extra:
+            if doc.get("id") in seen:
+                continue
+            docs.append(doc)
+            seen.add(doc.get("id"))
+            if len(docs) >= limit:
+                break
+    out = []
+    for doc in docs[:limit]:
+        signature = (doc.get("solana_tx") or doc.get("solana_hash") or "").strip()
+        out.append({
+            "record_id": _record_id_value(doc["id"]),
+            "signature": signature,
+            "timestamp": doc.get("file_date") or "",
+        })
+    return out

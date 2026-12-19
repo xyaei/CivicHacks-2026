@@ -14,6 +14,7 @@ export function JudgesSection() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [selected, setSelected] = useState<string | null>(null);
+  const [filter, setFilter] = useState("");
   const [stats, setStats] = useState<JudgeStats | null>(null);
   const [expandedCategory, setExpandedCategory] = useState<string | null>(null);
   const [brief, setBrief] = useState<string | null>(null);
@@ -75,17 +76,26 @@ export function JudgesSection() {
         <p className="text-sm text-gray-600 mt-1">{t("judges_subtitle")}</p>
       </div>
       <div className="p-6 flex flex-col gap-6">
-        <div className="min-w-[200px] max-w-xs">
+        <div className="min-w-[200px] max-w-md">
           <label className="text-xs font-semibold text-gray-600 uppercase tracking-wide">{t("judges_judgeLabel")}</label>
+          <input
+            type="search"
+            value={filter}
+            onChange={(e) => setFilter(e.target.value)}
+            placeholder={t("judges_filterPlaceholder")}
+            className="mt-1 w-full px-3 py-2 border border-gray-300 rounded-sm text-sm text-gray-900 focus:ring-2 focus:ring-gray-900 focus:border-transparent"
+          />
           <select
             value={selected ?? ""}
             onChange={(e) => setSelected(e.target.value || null)}
-            className="mt-1 w-full px-3 py-2 border border-gray-300 rounded-sm text-sm text-gray-900 focus:ring-2 focus:ring-gray-900 focus:border-transparent"
+            className="mt-2 w-full px-3 py-2 border border-gray-300 rounded-sm text-sm text-gray-900 focus:ring-2 focus:ring-gray-900 focus:border-transparent"
           >
-            <option value="">— Select —</option>
-            {judges.map((j) => (
-              <option key={j} value={j}>{j}</option>
-            ))}
+            <option value="">{t("judges_select")}</option>
+            {judges
+              .filter((j) => j.toLowerCase().includes(filter.trim().toLowerCase()))
+              .map((j) => (
+                <option key={j} value={j}>{j}</option>
+              ))}
           </select>
         </div>
         {stats && (

@@ -3,6 +3,7 @@ import { Info, Map, Grid3x3 } from 'lucide-react';
 import { BostonMapInteractive } from './BostonMapInteractive';
 import { MassachusettsMapInteractive } from './MassachusettsMapInteractive';
 import { fetchHeatmap } from '../api';
+import { useLanguage } from '../LanguageContext';
 
 interface HeatmapProps {
   region: 'massachusetts' | 'boston';
@@ -185,6 +186,7 @@ const generateStaticGridData = (locations: any[], chargeTypes: string[]) => {
 };
 
 const getColorForBail = (bail: number) => {
+  if (!bail) return '#f3f4f6';
   if (bail < 6000) return '#dbeafe';
   if (bail < 8000) return '#bfdbfe';
   if (bail < 10000) return '#93c5fd';
@@ -307,11 +309,11 @@ function GeographicMapView({
       {/* Color Legend */}
       <div className="mt-6 pt-4 border-t border-gray-200">
         <div className="flex items-center justify-center">
-          <div className="inline-flex flex-col gap-2">
+          <div className="inline-flex max-w-full flex-col gap-2">
             <div className="text-xs font-semibold text-gray-700 uppercase tracking-wide text-center mb-1">
               Median Bail Amount
             </div>
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center justify-center gap-2">
               {getBailLegendRanges().map((range, index) => (
                 <div key={index} className="flex flex-col items-center gap-1">
                   <div 
@@ -448,11 +450,11 @@ function GridHeatmapView({
       {/* Color Legend */}
       <div className="mt-6 pt-4 border-t border-gray-200">
         <div className="flex items-center justify-center">
-          <div className="inline-flex flex-col gap-2">
+          <div className="inline-flex max-w-full flex-col gap-2">
             <div className="text-xs font-semibold text-gray-700 uppercase tracking-wide text-center mb-1">
               Median Bail Amount by Charge Type
             </div>
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center justify-center gap-2">
               {getBailLegendRanges().map((range, index) => (
                 <div key={index} className="flex flex-col items-center gap-1">
                   <div 
@@ -473,7 +475,9 @@ function GridHeatmapView({
 }
 
 export function BailHeatmap({ region, dateRange }: HeatmapProps) {
+  const { t } = useLanguage();
   const [displayMode, setDisplayMode] = useState<'geographic' | 'chart'>('geographic');
+  const [showMethodology, setShowMethodology] = useState(false);
   const [heatmapData, setHeatmapData] = useState<{
     massachusetts: { name: string; medianBail: number }[];
     boston: { name: string; medianBail: number }[];
@@ -505,7 +509,7 @@ export function BailHeatmap({ region, dateRange }: HeatmapProps) {
     });
     return bostonNeighborhoodsBase.map((n) => ({
       ...n,
-      medianBail: byName[n.name] ?? n.medianBail,
+      medianBail: byName[n.name] ?? 0,
     }));
   }, [heatmapData]);
 
@@ -532,24 +536,18 @@ export function BailHeatmap({ region, dateRange }: HeatmapProps) {
   return (
     <div className="bg-white rounded-sm border border-gray-300 shadow-sm">
       <div className="border-b border-gray-300 px-6 py-4">
-        <div className="flex items-start justify-between">
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
           <div>
             <h2 className="text-lg font-semibold text-gray-900 tracking-tight">
-              {isMassachusetts 
-                ? 'Massachusetts Median Bail by County' 
-                : 'Boston Median Bail by Neighborhood'}
+              {isMassachusetts ? t('heatmap_maTitle') : t('heatmap_bostonTitle')}
             </h2>
             <p className="text-sm text-gray-600 mt-1">
               {displayMode === 'geographic'
-                ? (isMassachusetts
-                    ? 'Median bail amounts across Massachusetts counties'
-                    : 'Median bail amounts across Boston neighborhoods')
-                : (isMassachusetts
-                    ? 'Median bail by county and charge type'
-                    : 'Median bail by neighborhood and charge type')}
+                ? (isMassachusetts ? t('heatmap_maMapSub') : t('heatmap_bostonMapSub'))
+                : (isMassachusetts ? t('heatmap_maGridSub') : t('heatmap_bostonGridSub'))}
             </p>
           </div>
-          <div className="flex items-center gap-3">
+          <div className="flex flex-wrap items-center gap-3">
             {/* View Mode Toggle */}
             <div className="flex items-center gap-0 border border-gray-300 rounded-sm overflow-hidden">
               <button
@@ -561,7 +559,7 @@ export function BailHeatmap({ region, dateRange }: HeatmapProps) {
                 }`}
               >
                 <Map className="size-3.5" />
-                Map View
+                {t('heatmap_mapView')}
               </button>
               <button
                 onClick={() => setDisplayMode('chart')}
@@ -572,18 +570,28 @@ export function BailHeatmap({ region, dateRange }: HeatmapProps) {
                 }`}
               >
                 <Grid3x3 className="size-3.5" />
-                Grid View
+                {t('heatmap_gridView')}
               </button>
             </div>
 
-            <button className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-gray-700 bg-gray-100 hover:bg-gray-200 rounded-sm transition-colors">
+            <button
+              type="button"
+              onClick={() => setShowMethodology((open) => !open)}
+              className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-gray-700 bg-gray-100 hover:bg-gray-200 rounded-sm transition-colors"
+            >
               <Info className="size-3.5" />
-              Methodology
+              {t('heatmap_methodology')}
             </button>
           </div>
         </div>
       </div>
       
+      {showMethodology && (
+        <div className="border-b border-gray-200 bg-gray-50 px-6 py-3 text-sm text-gray-700">
+          {t('heatmap_methodologyBody')}
+        </div>
+      )}
+
       <div className="p-6">
         {displayMode === 'geographic' ? (
           <GeographicMapView

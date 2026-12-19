@@ -1,10 +1,14 @@
 """Proxy to Solana blockchain API (avoids CORS)."""
+import os
+
 import httpx
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 
-BLOCKCHAIN_BASE = "http://45.77.109.231:3000"
-HTTP_TIMEOUT = 10.0
+from app.services.aggregations import lookup_case
+
+BLOCKCHAIN_BASE = os.getenv("BLOCKCHAIN_API_URL", "http://45.77.109.231:3000")
+HTTP_TIMEOUT = 2.5
 
 router = APIRouter(prefix="/blockchain", tags=["blockchain"])
 
@@ -17,30 +21,65 @@ VERIFY_KNOWN = {
     "MA-9087195": "5E4K7eDfn8vxggP8LimiDoys6sPpVxjjAJVb4txaRRxKg75JPfK2P2DjnPu6jJQisq1PUbEFiPAUH1dzZnGTCcvW",
 }
 
+_client: httpx.AsyncClient | None = None
+
+
+def _http() -> httpx.AsyncClient:
+    global _client
+    if _client is None:
+        _client = httpx.AsyncClient(timeout=HTTP_TIMEOUT)
+    return _client
+
+
+def stored_signature(record_id: str) -> str:
+    try:
+        doc = lookup_case(record_id)
+    except Exception:
+        doc = None
+    if not doc:
+        return VERIFY_KNOWN.get(record_id, "")
+    return (doc.get("solana_tx") or doc.get("solana_hash") or VERIFY_KNOWN.get(record_id, "") or "").strip()
+
 
 async def _get(path: str, error_detail: str = "Request failed"):
-    async with httpx.AsyncClient(timeout=HTTP_TIMEOUT) as client:
-        r = await client.get(f"{BLOCKCHAIN_BASE}{path}")
-        if r.status_code != 200:
-            try:
-                err = r.json()
-                msg = err.get("error") or err.get("message") or r.text
-            except Exception:
-                msg = r.text or error_detail
-            raise HTTPException(status_code=r.status_code, detail=msg)
-        return r.json()
+    r = await _http().get(f"{BLOCKCHAIN_BASE}{path}")
+    if r.status_code != 200:
+        try:
+            err = r.json()
+            msg = err.get("error") or err.get("message") or r.text
+        except Exception:
+            msg = r.text or error_detail
+        raise HTTPException(status_code=r.status_code, detail=msg)
+    return r.json()
 
 
 @router.get("/verify/{record_id}")
 async def verify_record(record_id: str):
-    if record_id in VERIFY_KNOWN:
-        return {"record_id": record_id, "signature": VERIFY_KNOWN[record_id], "timestamp": ""}
-    return await _get(f"/verify/{record_id}", "Verify failed")
+    signature = stored_signature(record_id)
+    if signature:
+        timestamp = ""
+        try:
+            doc = lookup_case(record_id)
+            timestamp = (doc or {}).get("file_date") or ""
+        except Exception:
+            pass
+        return {"record_id": record_id, "signature": signature, "timestamp": timestamp}
+    try:
+        return await _get(f"/verify/{record_id}", "Verify failed")
+    except Exception:
+        return {"record_id": record_id, "signature": "", "timestamp": "", "available": False}
 
 
 @router.get("/fund-status")
 async def fund_status():
-    return await _get("/fund-status", "Fund status failed")
+    try:
+        data = await _get("/fund-status", "Fund status failed")
+        if isinstance(data, dict):
+            data["available"] = True
+            return data
+        return {"available": False}
+    except Exception:
+        return {"available": False}
 
 
 class LogRecordBody(BaseModel):
@@ -50,11 +89,10 @@ class LogRecordBody(BaseModel):
 
 @router.post("/log-record")
 async def log_record(body: LogRecordBody):
-    async with httpx.AsyncClient(timeout=HTTP_TIMEOUT) as client:
-        r = await client.post(
-            f"{BLOCKCHAIN_BASE}/log-record",
-            json={"record_id": body.record_id, "data": body.data},
-        )
-        if r.status_code != 200:
-            raise HTTPException(status_code=r.status_code, detail=r.text or "Log failed")
-        return r.json() if r.content else {}
+    r = await _http().post(
+        f"{BLOCKCHAIN_BASE}/log-record",
+        json={"record_id": body.record_id, "data": body.data},
+    )
+    if r.status_code != 200:
+        raise HTTPException(status_code=r.status_code, detail=r.text or "Log failed")
+    return r.json() if r.content else {}

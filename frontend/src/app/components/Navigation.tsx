@@ -24,8 +24,8 @@ export function Navigation({ onJudgeLoginClick, onChatClick }: NavigationProps) 
 
   return (
     <nav className="w-full border-b border-gray-300 bg-white shadow-sm">
-      <div className="mx-auto max-w-[1440px] px-8 py-5">
-        <div className="flex items-center justify-between">
+      <div className="mx-auto max-w-[1440px] px-4 py-4 md:px-8 md:py-5">
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
           <div className="flex items-center gap-3">
             <div className="h-8 w-8 shrink-0 rounded-sm bg-black" />
             <span className="text-xl font-semibold text-gray-900 tracking-tight">
@@ -33,7 +33,7 @@ export function Navigation({ onJudgeLoginClick, onChatClick }: NavigationProps) 
             </span>
           </div>
 
-          <div className="flex items-center gap-6">
+          <div className="flex flex-wrap items-center gap-4 sm:gap-6">
             <a href="#" className={`${navLinkClass} ${navLinkActiveClass}`}>
               {t("nav_publicDashboard")}
             </a>

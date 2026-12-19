@@ -3,9 +3,10 @@ from app.models import ChatRequest
 from app.judges_data import JUDGES_DATA
 from google import genai
 import os
+from pathlib import Path
 from dotenv import load_dotenv
 
-load_dotenv()
+load_dotenv(Path(__file__).resolve().parents[2] / ".env")
 
 router = APIRouter()
 

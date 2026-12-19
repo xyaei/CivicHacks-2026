@@ -1,6 +1,6 @@
-const mongoose = require("mongoose");
+const { connectMongo, mongoose } = require("./mongo");
 
-mongoose.connect("mongodb+srv://jj1057:Aeu96wEOfq3sg7vP@bailinfo.vu0nho7.mongodb.net/bailinfo?appName=BailInfo")
+connectMongo()
   .then(() => console.log("connected"))
   .catch(err => console.log(err));
 

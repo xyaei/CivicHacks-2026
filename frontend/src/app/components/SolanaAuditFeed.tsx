@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from "react";
 import { Shield, Clock, ExternalLink, Wallet, CheckCircle } from "lucide-react";
 import {
-  fetchRecentRecordIds,
+  fetchAuditFeed,
   fetchVerifyRecord,
   fetchTransactionForRecord,
   fetchFundStatus,
@@ -44,55 +44,23 @@ export function SolanaAuditFeed() {
     let cancelled = false;
     setLoading(true);
     
-    Promise.all([fetchRecentRecordIds(RECENT_RECORDS_LIMIT), fetchFundStatus()])
-      .then(async ([ids, fund]) => {
-        if (cancelled) return;
-        setFundStatus(fund);
-        
-        if (!ids.length) {
-          setVerified([]);
-          return;
-        }
-        
-        // For each record, get both verify data AND transaction
-        const results = await Promise.all(
-          ids.map(async (id) => {
-            try {
-              const [verifyData, txData] = await Promise.all([
-                fetchVerifyRecord(id),
-                fetchTransactionForRecord(id).catch(() => null) // Don't fail if tx missing
-              ]);
-              
-              // Use transaction signature if available, otherwise use hash from verifyData
-              const signature = txData?.transaction || verifyData.signature;
-              
-              // Log to help debug
-              if (txData?.transaction) {
-                console.log(`Record ${id} has real transaction:`, txData.transaction);
-              } else {
-                console.log(`Record ${id} using hash fallback:`, verifyData.signature);
-              }
-              
-              return {
-                record_id: verifyData.record_id,
-                signature: signature,
-                timestamp: verifyData.timestamp,
-                authority: verifyData.authority,
-              };
-            } catch {
-              return { record_id: id } as VerifiedEntry;
-            }
-          })
-        );
-        
-        if (cancelled) return;
-        setVerified(results);
+    fetchAuditFeed(RECENT_RECORDS_LIMIT)
+      .then((records) => {
+        if (!cancelled) setVerified(records);
       })
       .catch(() => {
         if (!cancelled) setVerified([]);
       })
       .finally(() => {
         if (!cancelled) setLoading(false);
+      });
+
+    fetchFundStatus()
+      .then((fund) => {
+        if (!cancelled) setFundStatus(fund);
+      })
+      .catch(() => {
+        if (!cancelled) setFundStatus({ available: false });
       });
       
     return () => {
@@ -148,7 +116,7 @@ export function SolanaAuditFeed() {
   };
 
   return (
-    <div className="w-72 shrink-0 flex flex-col gap-3">
+    <div className="flex w-full flex-col gap-3 lg:w-72 lg:shrink-0">
       {/* Fund status card */}
       <div className="bg-white rounded-sm border border-gray-300 shadow-sm overflow-hidden">
         <div className="border-b border-gray-300 px-3 py-2.5 flex items-center gap-2">
@@ -160,6 +128,8 @@ export function SolanaAuditFeed() {
         <div className="px-3 py-2.5 text-sm">
           {fundStatus == null ? (
             <p className="text-gray-500">Loading…</p>
+          ) : fundStatus.available === false ? (
+            <p className="text-gray-500">{t("fund_unavailable")}</p>
           ) : (
             <div className="space-y-1.5">
               <FundStatRow label="Balance" value={fundStatus.balance_sol != null ? `${fundStatus.balance_sol} SOL` : null} />
@@ -185,7 +155,7 @@ export function SolanaAuditFeed() {
             </h3>
           </div>
           <p className="text-xs text-gray-500 leading-snug mt-1">
-            Last 10 verified records (Explorer links)
+            {t("audit_last10")}
           </p>
         </div>
         <div className="flex-1 overflow-y-auto px-3 py-2 min-h-0" style={{ minHeight: 200 }}>

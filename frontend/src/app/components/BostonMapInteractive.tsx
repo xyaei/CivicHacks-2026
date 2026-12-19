@@ -136,8 +136,21 @@ export function BostonMapInteractive({
   neighborhoodData,
 }: BostonMapInteractiveProps) {
   const dataByNeighborhood = neighborhoodData
-    ? { ...bostonNeighborhoodsData, ...neighborhoodData }
-    : bostonNeighborhoodsData;
+    ? Object.fromEntries(
+        Object.entries(bostonNeighborhoodsData).map(([id, data]) => [
+          id,
+          {
+            displayName: data.displayName,
+            medianBail: neighborhoodData[id]?.medianBail ?? 0,
+          },
+        ])
+      )
+    : Object.fromEntries(
+        Object.entries(bostonNeighborhoodsData).map(([id, data]) => [
+          id,
+          { displayName: data.displayName, medianBail: 0 },
+        ])
+      );
 
   const handleMouseEnter = (neighborhoodId: string, event: React.MouseEvent) => {
     const data = dataByNeighborhood[neighborhoodId];

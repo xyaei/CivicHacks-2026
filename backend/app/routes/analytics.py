@@ -10,6 +10,9 @@ from app.services.aggregations import (
     get_judges_list,
     get_judge_stats,
     get_top_judge,
+    get_heatmap,
+    get_recent_record_ids as get_recent_record_ids_from_mongo,
+    get_audit_feed,
 )
 from app.services.csv_heatmap import (
     get_heatmap_from_csv,
@@ -170,12 +173,46 @@ def judge_stats(
     return _judge_stats(judge, date_range)
 
 
+def _heatmap(date_range: str):
+    """MongoDB first; fall back to CSV when MongoDB fails or returns no regions."""
+    try:
+        out = get_heatmap(date_range)
+        regions = (out.get("massachusetts") or []) + (out.get("boston") or [])
+        if any(r.get("medianBail", 0) > 0 for r in regions):
+            return out
+    except Exception:
+        pass
+    return get_heatmap_from_csv(date_range)
+
+
 @router.get("/heatmap")
 def heatmap(date_range: str = Query("all", description="30d | 90d | 6m | 1y | 2y | all")):
-    return get_heatmap_from_csv(date_range)
+    return _heatmap(date_range)
 
 
 @router.get("/recent-record-ids")
 def recent_record_ids(limit: int = Query(10, ge=1, le=20)):
     """Last N record IDs (MA-{id}) for blockchain sidebar."""
+    try:
+        ids = get_recent_record_ids_from_mongo(limit)
+        if ids:
+            return {"record_ids": ids}
+    except Exception:
+        pass
     return {"record_ids": get_recent_record_ids(limit)}
+
+
+@router.get("/audit-feed")
+def audit_feed(limit: int = Query(10, ge=1, le=20)):
+    """Recent cases plus stored Solana signatures, Mongo first."""
+    try:
+        records = get_audit_feed(limit)
+        if records:
+            return {"records": records, "record_ids": [r["record_id"] for r in records]}
+    except Exception:
+        pass
+    ids = get_recent_record_ids(limit)
+    return {
+        "record_ids": ids,
+        "records": [{"record_id": record_id, "signature": "", "timestamp": ""} for record_id in ids],
+    }

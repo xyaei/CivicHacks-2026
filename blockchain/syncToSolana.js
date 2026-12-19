@@ -1,9 +1,9 @@
 const anchor = require("@coral-xyz/anchor");
 const crypto = require("crypto");
 const fs = require("fs");
-const mongoose = require("mongoose");
+const { mongoose, connectMongo } = require("./mongo");
 
-mongoose.connect("mongodb+srv://jj1057:Aeu96wEOfq3sg7vP@bailinfo.vu0nho7.mongodb.net/bailinfo?appName=BailInfo")
+connectMongo()
   .then(() => console.log("MongoDB connected"))
   .catch(err => console.log("MongoDB error:", err));
 
