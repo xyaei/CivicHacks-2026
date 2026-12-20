@@ -1,14 +1,24 @@
 import { useState, useMemo, useEffect } from 'react';
-import { Info, Map, Grid3x3 } from 'lucide-react';
+import { Info, Map as MapIcon, Grid3x3 } from 'lucide-react';
 import { BostonMapInteractive } from './BostonMapInteractive';
 import { MassachusettsMapInteractive } from './MassachusettsMapInteractive';
-import { fetchHeatmap } from '../api';
+import { ChoroplethMap, type MapFeature } from './ChoroplethMap';
+import { fetchGrid, fetchHeatmap, fetchStateSummaries, type GridResponse } from '../api';
 import { useLanguage } from '../LanguageContext';
 
 interface HeatmapProps {
-  region: 'massachusetts' | 'boston';
   dateRange: string;
+  state: string;
+  crime: string;
+  onStateChange: (state: string) => void;
 }
+
+const LOADED_STATES = new Set(['MA', 'NY', 'NJ', 'PA']);
+
+type UsMapFile = { viewBox: string; features: MapFeature[] };
+type CountyMapFile = { viewBox: string; state: string; name: string; features: MapFeature[] };
+
+const countyCache = new Map<string, CountyMapFile>();
 
 // Base MA counties (layout); medianBail overridden from API by date range
 const massachusettsCountiesBase = [
@@ -149,64 +159,28 @@ const bostonNeighborhoodsBase = [
   },
 ];
 
-// Charge types for grid heatmap
-const chargeTypes = [
-  'Assault',
-  'Drug Possession',
-  'Theft',
-  'Burglary',
-  'Robbery',
-  'Weapon Violation',
-  'DUI',
-  'Fraud'
-];
-
-// Generate static grid data - using a seed-based approach for consistency
-const generateStaticGridData = (locations: any[], chargeTypes: string[]) => {
-  const data = [];
-  for (let i = 0; i < locations.length; i++) {
-    for (let j = 0; j < chargeTypes.length; j++) {
-      // Use deterministic calculation based on location and charge type indices
-      const baseMedian = locations[i].medianBail;
-      // Create a pseudo-random but consistent value using indices
-      const seed = (i * 7 + j * 13) % 100;
-      const variance = ((seed / 100) - 0.5) * 4000;
-      const median = Math.max(2000, Math.round(baseMedian + variance));
-      
-      data.push({
-        location: locations[i].name,
-        chargeType: chargeTypes[j],
-        medianBail: median,
-        row: i,
-        col: j,
-      });
-    }
-  }
-  return data;
-};
-
 const getColorForBail = (bail: number) => {
-  if (!bail) return '#f3f4f6';
-  if (bail < 6000) return '#dbeafe';
-  if (bail < 8000) return '#bfdbfe';
-  if (bail < 10000) return '#93c5fd';
-  if (bail < 12000) return '#60a5fa';
-  if (bail < 14000) return '#3b82f6';
-  return '#2563eb';
+  if (!bail) return 'var(--bl-map-empty, #f3f4f6)';
+  if (bail < 6000) return 'var(--bl-map-1, #dbeafe)';
+  if (bail < 8000) return 'var(--bl-map-2, #bfdbfe)';
+  if (bail < 10000) return 'var(--bl-map-3, #93c5fd)';
+  if (bail < 12000) return 'var(--bl-map-4, #60a5fa)';
+  if (bail < 14000) return 'var(--bl-map-5, #3b82f6)';
+  return 'var(--bl-map-6, #2563eb)';
 };
 
 const getTextColorForBail = (bail: number) => {
-  if (bail < 10000) return '#111827'; // gray-900 for lighter backgrounds
-  return '#ffffff'; // white for darker backgrounds
+  if (bail < 10000) return 'var(--bl-map-ink, #111827)';
+  return 'var(--bl-map-ink-on-dark, #ffffff)';
 };
 
 const getBailLegendRanges = () => [
-  { label: '$0 – $6K', color: '#dbeafe' },
-  { label: '$6K – $8K', color: '#bfdbfe' },
-  { label: '$8K – $10K', color: '#93c5fd' },
-  { label: '$10K – $12K', color: '#60a5fa' },
-  { label: '$12K – $14K', color: '#3b82f6' },
-  { label: '$14K+', color: '#2563eb' },
+  { label: '$0 – $6K', color: 'var(--bl-map-1, #dbeafe)' },
+  { label: '$6K – $8K', color: 'var(--bl-map-2, #bfdbfe)' },
+  { label: '$8K – $10K', color: 'var(--bl-map-3, #93c5fd)' },
+  { label: '$10K – $12K', color: 'var(--bl-map-4, #60a5fa)' },
+  { label: '$12K – $14K', color: 'var(--bl-map-5, #3b82f6)' },
+  { label: '$14K+', color: 'var(--bl-map-6, #2563eb)' },
 ];
 
 function GeographicMapView({ 
@@ -334,85 +308,91 @@ function GeographicMapView({
 }
 
 function GridHeatmapView({
-  isMassachusetts,
-  locations,
+  grid,
+  loading,
+  emptyLabel,
+  casesLabel,
 }: {
-  isMassachusetts: boolean;
-  locations: { name: string; medianBail: number; cx?: number; cy?: number; r?: number }[];
+  grid: GridResponse | null;
+  loading: boolean;
+  emptyLabel: string;
+  casesLabel: string;
 }) {
-  
-  const gridData = useMemo(() => generateStaticGridData(locations, chargeTypes), [locations]);
-  
-  const [hoveredCell, setHoveredCell] = useState<any | null>(null);
-  const [tooltipData, setTooltipData] = useState<{ data: any; x: number; y: number } | null>(null);
-
-  const cellWidth = 90;
+  const [hoveredCell, setHoveredCell] = useState<{ location: string; category: string; medianBail: number; count: number } | null>(null);
+  const [tooltipData, setTooltipData] = useState<{ data: { location: string; category: string; medianBail: number; count: number }; x: number; y: number } | null>(null);
+  const cellWidth = 108;
   const cellHeight = 40;
-
-  const handleMouseEnter = (data: any, event: React.MouseEvent) => {
-    setHoveredCell(data);
-    const rect = event.currentTarget.getBoundingClientRect();
-    setTooltipData({
-      data,
-      x: rect.left + rect.width / 2,
-      y: rect.top - 10,
+  const locations = grid?.locations ?? [];
+  const categories = grid?.categories ?? [];
+  const cellMap = useMemo(() => {
+    const next = new Map<string, { location: string; category: string; medianBail: number; count: number }>();
+    (grid?.cells ?? []).forEach((cell) => {
+      next.set(`${cell.location}||${cell.category}`, cell);
     });
-  };
+    return next;
+  }, [grid]);
 
-  const handleMouseLeave = () => {
-    setHoveredCell(null);
-    setTooltipData(null);
-  };
+  if (loading) {
+    return <div className="h-[480px] animate-pulse rounded-sm bg-gray-100" />;
+  }
+  if (!locations.length || !categories.length) {
+    return <div className="flex h-[240px] items-center justify-center rounded-sm border border-gray-200 text-sm text-gray-500">{emptyLabel}</div>;
+  }
 
   return (
     <>
-      <div className="relative bg-white border border-gray-200 rounded-sm overflow-auto" style={{ maxHeight: '480px' }}>
+      <div className="relative bg-white border border-gray-200 rounded-sm overflow-auto" style={{ maxHeight: '520px' }}>
         <div className="inline-block min-w-full p-4">
-          {/* Column headers (charge types) */}
-          <div className="flex sticky top-0 bg-white z-10 pb-2" style={{ marginLeft: '140px' }}>
-            {chargeTypes.map((chargeType, i) => (
+          <div className="flex sticky top-0 bg-white z-10 pb-2" style={{ marginLeft: '150px' }}>
+            {categories.map((category) => (
               <div
-                key={i}
-                className="text-xs font-semibold text-gray-700 text-center px-1"
+                key={category}
+                className="text-[11px] font-semibold text-gray-700 text-center px-1 leading-tight"
                 style={{ width: `${cellWidth}px` }}
               >
-                {chargeType}
+                {category}
               </div>
             ))}
           </div>
-
-          {/* Grid rows */}
-          {locations.map((location, rowIndex) => (
-            <div key={rowIndex} className="flex items-center mb-1">
-              {/* Row label */}
-              <div className="text-xs font-semibold text-gray-700 text-right pr-3 sticky left-0 bg-white" style={{ width: '140px' }}>
-                {location.name}
+          {locations.map((location) => (
+            <div key={location} className="flex items-center mb-1">
+              <div className="text-xs font-semibold text-gray-700 text-right pr-3 sticky left-0 bg-white" style={{ width: '150px' }}>
+                {location}
               </div>
-              
-              {/* Data cells */}
-              {chargeTypes.map((chargeType, colIndex) => {
-                const cellData = gridData.find(
-                  d => d.row === rowIndex && d.col === colIndex
-                );
+              {categories.map((category) => {
+                const cellData = cellMap.get(`${location}||${category}`) ?? null;
                 const isHovered = hoveredCell === cellData;
-                
                 return (
                   <div
-                    key={colIndex}
+                    key={category}
                     className="border border-white cursor-pointer transition-all rounded-sm"
                     style={{
                       width: `${cellWidth}px`,
                       height: `${cellHeight}px`,
-                      backgroundColor: cellData ? getColorForBail(cellData.medianBail) : '#f3f4f6',
-                      transform: isHovered ? 'scale(1.1)' : 'scale(1)',
+                      backgroundColor: cellData ? getColorForBail(cellData.medianBail) : 'var(--bl-map-empty, #f3f4f6)',
+                      transform: isHovered ? 'scale(1.05)' : 'scale(1)',
                       zIndex: isHovered ? 10 : 1,
-                      boxShadow: isHovered ? '0 4px 8px rgba(0,0,0,0.15)' : 'none',
                     }}
-                    onMouseEnter={(e) => cellData && handleMouseEnter(cellData, e)}
-                    onMouseLeave={handleMouseLeave}
+                    onMouseEnter={(e) => {
+                      if (!cellData) return;
+                      setHoveredCell(cellData);
+                      const rect = e.currentTarget.getBoundingClientRect();
+                      setTooltipData({
+                        data: cellData,
+                        x: rect.left + rect.width / 2,
+                        y: rect.top - 10,
+                      });
+                    }}
+                    onMouseLeave={() => {
+                      setHoveredCell(null);
+                      setTooltipData(null);
+                    }}
                   >
                     <div className="flex items-center justify-center h-full">
-                      <span className="text-xs font-semibold text-gray-900">
+                      <span
+                        className="text-xs font-semibold"
+                        style={{ color: cellData ? getTextColorForBail(cellData.medianBail) : '#6b7280' }}
+                      >
                         {cellData ? `$${(cellData.medianBail / 1000).toFixed(1)}K` : '—'}
                       </span>
                     </div>
@@ -422,8 +402,6 @@ function GridHeatmapView({
             </div>
           ))}
         </div>
-
-        {/* Tooltip */}
         {tooltipData && (
           <div
             className="fixed bg-gray-900 text-white border border-gray-700 rounded-sm shadow-xl p-3 pointer-events-none z-50 min-w-[160px]"
@@ -434,73 +412,193 @@ function GridHeatmapView({
             }}
           >
             <p className="text-xs font-bold uppercase tracking-wider text-gray-400 mb-1">{tooltipData.data.location}</p>
-            <p className="text-base font-semibold text-white">{tooltipData.data.chargeType}</p>
-            <div className="mt-2 pt-2 border-t border-gray-700">
+            <p className="text-base font-semibold text-white">{tooltipData.data.category}</p>
+            <div className="mt-2 pt-2 border-t border-gray-700 space-y-1">
               <div className="flex justify-between items-center gap-4">
                 <span className="text-xs text-gray-300">Median Bail</span>
                 <span className="text-sm font-mono font-bold text-blue-300">
                   ${tooltipData.data.medianBail.toLocaleString()}
                 </span>
               </div>
+              <div className="flex justify-between items-center gap-4">
+                <span className="text-xs text-gray-300">{casesLabel}</span>
+                <span className="text-sm font-mono font-bold text-blue-300">
+                  {tooltipData.data.count.toLocaleString()}
+                </span>
+              </div>
             </div>
           </div>
         )}
       </div>
-
-      {/* Color Legend */}
-      <div className="mt-6 pt-4 border-t border-gray-200">
-        <div className="flex items-center justify-center">
-          <div className="inline-flex max-w-full flex-col gap-2">
-            <div className="text-xs font-semibold text-gray-700 uppercase tracking-wide text-center mb-1">
-              Median Bail Amount by Charge Type
-            </div>
-            <div className="flex flex-wrap items-center justify-center gap-2">
-              {getBailLegendRanges().map((range, index) => (
-                <div key={index} className="flex flex-col items-center gap-1">
-                  <div 
-                    className="w-14 h-6 border border-gray-300 rounded-sm" 
-                    style={{ backgroundColor: range.color }}
-                  ></div>
-                  <span className="text-xs text-gray-600 text-center whitespace-nowrap">
-                    {range.label}
-                  </span>
-                </div>
-              ))}
-            </div>
-          </div>
-        </div>
-      </div>
+      <BailLegend />
     </>
   );
 }
 
-export function BailHeatmap({ region, dateRange }: HeatmapProps) {
+function medianOf(values: number[]) {
+  if (!values.length) return 0;
+  const sorted = [...values].sort((a, b) => a - b);
+  const mid = Math.floor(sorted.length / 2);
+  return sorted.length % 2 ? sorted[mid] : Math.round((sorted[mid - 1] + sorted[mid]) / 2);
+}
+
+function MapTooltip({
+  label,
+  name,
+  medianBail,
+  emptyLabel,
+  x,
+  y,
+}: {
+  label: string;
+  name: string;
+  medianBail: number | null;
+  emptyLabel: string;
+  x: number;
+  y: number;
+}) {
+  return (
+    <div
+      className="fixed bg-gray-900 text-white border border-gray-700 rounded-sm shadow-xl p-3 pointer-events-none z-50 min-w-[160px]"
+      style={{ left: `${x}px`, top: `${y}px`, transform: 'translate(-50%, -100%)' }}
+    >
+      <p className="text-xs font-bold uppercase tracking-wider text-gray-400 mb-1">{label}</p>
+      <p className="text-base font-semibold text-white">{name}</p>
+      <div className="mt-2 pt-2 border-t border-gray-700">
+        <div className="flex justify-between items-center gap-4">
+          <span className="text-xs text-gray-300">Median Bail</span>
+          <span className="text-sm font-mono font-bold text-blue-300">
+            {medianBail ? `$${medianBail.toLocaleString()}` : emptyLabel}
+          </span>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function BailLegend() {
+  return (
+    <div className="mt-6 pt-4 border-t border-gray-200">
+      <div className="flex items-center justify-center">
+        <div className="inline-flex max-w-full flex-col gap-2">
+          <div className="text-xs font-semibold text-gray-700 uppercase tracking-wide text-center mb-1">
+            Median Bail Amount
+          </div>
+          <div className="flex flex-wrap items-center justify-center gap-2">
+            {getBailLegendRanges().map((range) => (
+              <div key={range.label} className="flex flex-col items-center gap-1">
+                <div
+                  className="w-14 h-6 border border-gray-300 rounded-sm"
+                  style={{ backgroundColor: range.color }}
+                />
+                <span className="text-xs text-gray-600 text-center whitespace-nowrap">{range.label}</span>
+              </div>
+            ))}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+export function BailHeatmap({ dateRange, state, crime, onStateChange }: HeatmapProps) {
   const { t } = useLanguage();
   const [displayMode, setDisplayMode] = useState<'geographic' | 'chart'>('geographic');
   const [showMethodology, setShowMethodology] = useState(false);
+  const [selectedState, setSelectedState] = useState<MapFeature | null>(null);
+  const [showBoston, setShowBoston] = useState(false);
+  const [usMap, setUsMap] = useState<UsMapFile | null>(null);
+  const [countyMap, setCountyMap] = useState<CountyMapFile | null>(null);
+  const [mapError, setMapError] = useState<string | null>(null);
+  const [tooltip, setTooltip] = useState<{ label: string; name: string; medianBail: number | null; x: number; y: number } | null>(null);
   const [heatmapData, setHeatmapData] = useState<{
     massachusetts: { name: string; medianBail: number }[];
     boston: { name: string; medianBail: number }[];
+    counties?: { name: string; medianBail: number }[];
   } | null>(null);
-
-  const isMassachusetts = region === 'massachusetts';
+  const [stateMedians, setStateMedians] = useState<Record<string, number>>({});
+  const [gridData, setGridData] = useState<GridResponse | null>(null);
+  const [gridLoading, setGridLoading] = useState(false);
 
   useEffect(() => {
-    fetchHeatmap(dateRange)
+    fetchHeatmap(dateRange, state, crime || null)
       .then(setHeatmapData)
       .catch(() => setHeatmapData(null));
+  }, [dateRange, state, crime]);
+
+  useEffect(() => {
+    if (displayMode !== 'chart') return;
+    setGridLoading(true);
+    fetchGrid(dateRange, state, crime || null)
+      .then(setGridData)
+      .catch(() => setGridData(null))
+      .finally(() => setGridLoading(false));
+  }, [dateRange, state, crime, displayMode]);
+
+  useEffect(() => {
+    fetchStateSummaries(dateRange)
+      .then((rows) => {
+        const next: Record<string, number> = {};
+        rows.forEach((row) => {
+          next[row.state] = row.median_bond;
+        });
+        setStateMedians(next);
+      })
+      .catch(() => setStateMedians({}));
   }, [dateRange]);
 
-  const massachusettsCounties = useMemo(() => {
+  useEffect(() => {
+    fetch('/maps/us-states.json')
+      .then((res) => {
+        if (!res.ok) throw new Error('Could not load the United States map');
+        return res.json();
+      })
+      .then(setUsMap)
+      .catch((err: Error) => setMapError(err.message));
+  }, []);
+
+  useEffect(() => {
+    if (!selectedState?.abbr) {
+      setCountyMap(null);
+      return;
+    }
+    const cached = countyCache.get(selectedState.abbr);
+    if (cached) {
+      setCountyMap(cached);
+      return;
+    }
+    let cancelled = false;
+    fetch(`/maps/counties/${selectedState.abbr}.json`)
+      .then((res) => {
+        if (!res.ok) throw new Error(`Could not load ${selectedState.name} counties`);
+        return res.json();
+      })
+      .then((data: CountyMapFile) => {
+        countyCache.set(selectedState.abbr!, data);
+        if (!cancelled) setCountyMap(data);
+      })
+      .catch((err: Error) => {
+        if (!cancelled) setMapError(err.message);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedState]);
+
+  const maCountyMedians = useMemo(() => {
     const byName: Record<string, number> = {};
-    (heatmapData?.massachusetts ?? []).forEach((c) => {
+    (heatmapData?.counties ?? heatmapData?.massachusetts ?? []).forEach((c) => {
       byName[c.name] = c.medianBail;
     });
+    return byName;
+  }, [heatmapData]);
+
+  const massachusettsCounties = useMemo(() => {
     return massachusettsCountiesBase.map((c) => ({
       ...c,
-      medianBail: byName[c.name] ?? c.medianBail,
+      medianBail: maCountyMedians[c.name] ?? 0,
     }));
-  }, [heatmapData]);
+  }, [maCountyMedians]);
 
   const bostonNeighborhoods = useMemo(() => {
     const byName: Record<string, number> = {};
@@ -513,14 +611,6 @@ export function BailHeatmap({ region, dateRange }: HeatmapProps) {
     }));
   }, [heatmapData]);
 
-  const countyDataForMap = useMemo(() => {
-    const out: Record<string, { displayName: string; medianBail: number }> = {};
-    massachusettsCounties.forEach((c) => {
-      out[c.name.toLowerCase()] = { displayName: c.name, medianBail: c.medianBail };
-    });
-    return out;
-  }, [massachusettsCounties]);
-
   const neighborhoodDataForMap = useMemo(() => {
     const out: Record<string, { displayName: string; medianBail: number }> = {};
     (heatmapData?.boston ?? []).forEach((n) => {
@@ -530,49 +620,93 @@ export function BailHeatmap({ region, dateRange }: HeatmapProps) {
     return out;
   }, [heatmapData]);
 
-  const mapRegions = isMassachusetts ? massachusettsCounties : bostonNeighborhoods;
-  const gridLocations = isMassachusetts ? massachusettsCounties : bostonNeighborhoods;
+  const maStateMedian = useMemo(
+    () => stateMedians.MA || medianOf(Object.values(maCountyMedians).filter((v) => v > 0)),
+    [stateMedians, maCountyMedians],
+  );
+
+  const isMassachusetts = selectedState?.abbr === 'MA';
+  const selectedHasData = Boolean(selectedState?.abbr && LOADED_STATES.has(selectedState.abbr));
+  const canShowGrid = Boolean(selectedState) && selectedHasData;
+
+  const title = showBoston
+    ? t('heatmap_bostonTitle')
+    : selectedState
+      ? `${selectedState.name} ${t('map_counties')}`
+      : t('map_usTitle');
+  const subtitle = showBoston
+    ? (displayMode === 'geographic' ? t('heatmap_bostonMapSub') : t('heatmap_bostonGridSub'))
+    : selectedState
+      ? (isMassachusetts ? t('heatmap_maMapSub') : selectedHasData ? t('map_stateDataSub') : t('map_stateSampleSub'))
+      : t('map_usSub');
+
+  const openState = (feature: MapFeature) => {
+    setSelectedState(feature);
+    setShowBoston(false);
+    setDisplayMode('geographic');
+    setTooltip(null);
+    if (feature.abbr && LOADED_STATES.has(feature.abbr)) {
+      onStateChange(feature.abbr);
+    }
+  };
+
+  useEffect(() => {
+    if (!usMap) return;
+    if (!state || state === 'US') {
+      setSelectedState(null);
+      setShowBoston(false);
+      return;
+    }
+    const feature = usMap.features.find((item) => item.abbr === state) ?? null;
+    if (feature) {
+      setSelectedState(feature);
+      setShowBoston(false);
+    }
+  }, [state, usMap]);
+
+  const backToUs = () => {
+    setSelectedState(null);
+    setShowBoston(false);
+    setDisplayMode('geographic');
+    setTooltip(null);
+    onStateChange('US');
+  };
 
   return (
     <div className="bg-white rounded-sm border border-gray-300 shadow-sm">
       <div className="border-b border-gray-300 px-6 py-4">
         <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
           <div>
-            <h2 className="text-lg font-semibold text-gray-900 tracking-tight">
-              {isMassachusetts ? t('heatmap_maTitle') : t('heatmap_bostonTitle')}
-            </h2>
-            <p className="text-sm text-gray-600 mt-1">
-              {displayMode === 'geographic'
-                ? (isMassachusetts ? t('heatmap_maMapSub') : t('heatmap_bostonMapSub'))
-                : (isMassachusetts ? t('heatmap_maGridSub') : t('heatmap_bostonGridSub'))}
-            </p>
+            <h2 className="text-lg font-semibold text-gray-900 tracking-tight">{title}</h2>
+            <p className="text-sm text-gray-600 mt-1">{subtitle}</p>
           </div>
           <div className="flex flex-wrap items-center gap-3">
-            {/* View Mode Toggle */}
-            <div className="flex items-center gap-0 border border-gray-300 rounded-sm overflow-hidden">
-              <button
-                onClick={() => setDisplayMode('geographic')}
-                className={`px-3 py-1.5 text-xs font-medium transition-colors flex items-center gap-1.5 border-r border-gray-300 ${
-                  displayMode === 'geographic'
-                    ? 'bg-gray-900 text-white'
-                    : 'bg-white text-gray-700 hover:bg-gray-50'
-                }`}
-              >
-                <Map className="size-3.5" />
-                {t('heatmap_mapView')}
-              </button>
-              <button
-                onClick={() => setDisplayMode('chart')}
-                className={`px-3 py-1.5 text-xs font-medium transition-colors flex items-center gap-1.5 ${
-                  displayMode === 'chart'
-                    ? 'bg-gray-900 text-white'
-                    : 'bg-white text-gray-700 hover:bg-gray-50'
-                }`}
-              >
-                <Grid3x3 className="size-3.5" />
-                {t('heatmap_gridView')}
-              </button>
-            </div>
+            {canShowGrid && (
+              <div className="flex items-center gap-0 border border-gray-300 rounded-sm overflow-hidden">
+                <button
+                  onClick={() => setDisplayMode('geographic')}
+                  className={`px-3 py-1.5 text-xs font-medium transition-colors flex items-center gap-1.5 border-r border-gray-300 ${
+                    displayMode === 'geographic'
+                      ? 'bg-gray-900 text-white'
+                      : 'bg-white text-gray-700 hover:bg-gray-50'
+                  }`}
+                >
+                  <MapIcon className="size-3.5" />
+                  {t('heatmap_mapView')}
+                </button>
+                <button
+                  onClick={() => setDisplayMode('chart')}
+                  className={`px-3 py-1.5 text-xs font-medium transition-colors flex items-center gap-1.5 ${
+                    displayMode === 'chart'
+                      ? 'bg-gray-900 text-white'
+                      : 'bg-white text-gray-700 hover:bg-gray-50'
+                  }`}
+                >
+                  <Grid3x3 className="size-3.5" />
+                  {t('heatmap_gridView')}
+                </button>
+              </div>
+            )}
 
             <button
               type="button"
@@ -585,7 +719,7 @@ export function BailHeatmap({ region, dateRange }: HeatmapProps) {
           </div>
         </div>
       </div>
-      
+
       {showMethodology && (
         <div className="border-b border-gray-200 bg-gray-50 px-6 py-3 text-sm text-gray-700">
           {t('heatmap_methodologyBody')}
@@ -593,15 +727,152 @@ export function BailHeatmap({ region, dateRange }: HeatmapProps) {
       )}
 
       <div className="p-6">
-        {displayMode === 'geographic' ? (
+        <div className="mb-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+          <div className="flex flex-wrap items-center gap-2 text-sm text-gray-600">
+            <button type="button" onClick={backToUs} className="font-medium text-gray-900 hover:underline">
+              {t('map_unitedStates')}
+            </button>
+            {selectedState && (
+              <>
+                <span>/</span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowBoston(false);
+                    setDisplayMode('geographic');
+                  }}
+                  className="font-medium text-gray-900 hover:underline"
+                >
+                  {selectedState.name}
+                </button>
+              </>
+            )}
+            {showBoston && (
+              <>
+                <span>/</span>
+                <span className="font-medium text-gray-900">{t('app_boston')}</span>
+              </>
+            )}
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            {usMap && (
+              <select
+                aria-label={t('map_selectState')}
+                value={selectedState?.abbr ?? ''}
+                onChange={(e) => {
+                  const next = usMap.features.find((f) => f.abbr === e.target.value) ?? null;
+                  if (next) openState(next);
+                  else backToUs();
+                }}
+                className="rounded-sm border border-gray-300 bg-white px-3 py-1.5 text-sm text-gray-900"
+              >
+                <option value="">{t('map_selectState')}</option>
+                {usMap.features.map((feature) => (
+                  <option key={feature.id} value={feature.abbr}>
+                    {feature.name}
+                  </option>
+                ))}
+              </select>
+            )}
+            {isMassachusetts && (
+              <button
+                type="button"
+                onClick={() => {
+                  setShowBoston((open) => !open);
+                  setDisplayMode('geographic');
+                }}
+                className="rounded-sm border border-gray-300 px-3 py-1.5 text-sm font-medium text-gray-700 hover:bg-gray-50"
+              >
+                {showBoston ? t('map_maCounties') : t('app_boston')}
+              </button>
+            )}
+          </div>
+        </div>
+
+        {mapError && (
+          <div className="mb-4 rounded-sm border border-amber-200 bg-amber-50 p-3 text-sm text-amber-800">{mapError}</div>
+        )}
+
+        {displayMode === 'chart' && canShowGrid ? (
+          <GridHeatmapView
+            grid={gridData}
+            loading={gridLoading}
+            emptyLabel={t('heatmap_gridEmpty')}
+            casesLabel={t('heatmap_cases')}
+          />
+        ) : showBoston ? (
           <GeographicMapView
-            regions={mapRegions}
-            isMassachusetts={isMassachusetts}
-            countyData={isMassachusetts ? countyDataForMap : undefined}
-            neighborhoodData={!isMassachusetts ? neighborhoodDataForMap : undefined}
+            regions={bostonNeighborhoods}
+            isMassachusetts={false}
+            neighborhoodData={neighborhoodDataForMap}
           />
         ) : (
-          <GridHeatmapView isMassachusetts={isMassachusetts} locations={gridLocations} />
+          <>
+            <div className="relative flex h-[480px] items-center justify-center overflow-hidden rounded-sm border border-gray-200 bg-slate-50 p-3">
+              {!selectedState && usMap && (
+                <ChoroplethMap
+                  viewBox={usMap.viewBox}
+                  features={usMap.features}
+                  getFill={(feature) => {
+                    const median = feature.abbr ? stateMedians[feature.abbr] : 0;
+                    return median ? getColorForBail(median) : 'var(--bl-map-empty, #e5e7eb)';
+                  }}
+                  onSelect={openState}
+                  onHoverChange={(feature, event) => {
+                    if (!feature || !event) {
+                      setTooltip(null);
+                      return;
+                    }
+                    const rect = event.currentTarget.getBoundingClientRect();
+                    setTooltip({
+                      label: t('map_state'),
+                      name: feature.name,
+                      medianBail: feature.abbr ? (stateMedians[feature.abbr] || null) : null,
+                      x: rect.left + rect.width / 2,
+                      y: rect.top - 8,
+                    });
+                  }}
+                />
+              )}
+              {selectedState && countyMap && (
+                <ChoroplethMap
+                  viewBox={countyMap.viewBox}
+                  features={countyMap.features}
+                  getFill={(feature) =>
+                    selectedHasData ? getColorForBail(maCountyMedians[feature.name] ?? 0) : 'var(--bl-map-empty, #e5e7eb)'
+                  }
+                  onHoverChange={(feature, event) => {
+                    if (!feature || !event) {
+                      setTooltip(null);
+                      return;
+                    }
+                    const rect = event.currentTarget.getBoundingClientRect();
+                    setTooltip({
+                      label: t('map_county'),
+                      name: feature.name,
+                      medianBail: selectedHasData ? (maCountyMedians[feature.name] ?? 0) : null,
+                      x: rect.left + rect.width / 2,
+                      y: rect.top - 8,
+                    });
+                  }}
+                />
+              )}
+              {((!selectedState && !usMap) || (selectedState && !countyMap)) && !mapError && (
+                <p className="text-sm text-gray-500">{t('map_loading')}</p>
+              )}
+            </div>
+            {tooltip && (
+              <MapTooltip
+                label={tooltip.label}
+                name={tooltip.name}
+                medianBail={tooltip.medianBail}
+                emptyLabel={t('map_noData')}
+                x={tooltip.x}
+                y={tooltip.y}
+              />
+            )}
+            <BailLegend />
+          </>
         )}
       </div>
     </div>

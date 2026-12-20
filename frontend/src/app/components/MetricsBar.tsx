@@ -27,9 +27,11 @@ function MetricCard({
 
 interface MetricsBarProps {
   dateRange: string;
+  state: string;
+  crime: string;
 }
 
-export function MetricsBar({ dateRange }: MetricsBarProps) {
+export function MetricsBar({ dateRange, state, crime }: MetricsBarProps) {
   const { t } = useLanguage();
   const [summary, setSummary] = useState<{
     total_cases?: number;
@@ -41,10 +43,11 @@ export function MetricsBar({ dateRange }: MetricsBarProps) {
 
   useEffect(() => {
     setError(null);
-    fetchSummary(dateRange)
+    setSummary(null);
+    fetchSummary(dateRange, state, crime || null)
       .then(setSummary)
       .catch((e: Error) => setError(e.message || "Failed to load metrics"));
-  }, [dateRange]);
+  }, [dateRange, state, crime]);
 
   if (error) {
     return (

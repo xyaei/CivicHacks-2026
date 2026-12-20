@@ -11,9 +11,13 @@ from app.services.aggregations import (
     get_judge_stats,
     get_top_judge,
     get_heatmap,
+    get_grid,
     get_recent_record_ids as get_recent_record_ids_from_mongo,
     get_audit_feed,
+    get_state_summaries,
+    normalize_state,
 )
+from app.services.crime_categories import CATEGORY_ORDER
 from app.services.csv_heatmap import (
     get_heatmap_from_csv,
     get_summary_from_csv,
@@ -29,59 +33,74 @@ from app.services.ai_briefs import generate_outlier_brief
 router = APIRouter(prefix="/analytics")
 
 
-def _summary(date_range: str):
+def _summary(date_range: str, state: str = "MA", crime: str | None = None):
     """MongoDB first; fall back to CSV when MongoDB fails or returns no data."""
+    state = normalize_state(state)
     try:
-        out = get_summary(date_range)
+        out = get_summary(date_range, state, crime)
         if out.get("total_cases", 0) > 0:
             return out
     except Exception:
         pass
-    return get_summary_from_csv(date_range)
+    if state == "MA" and not crime:
+        return get_summary_from_csv(date_range)
+    return {"total_cases": 0, "median_bond": 0, "mean_bond": 0, "most_common_crime": ""}
 
 
-def _distribution(date_range: str):
+def _distribution(date_range: str, state: str = "MA", crime: str | None = None):
     """MongoDB first; fall back to CSV when MongoDB fails or returns all zeros."""
+    state = normalize_state(state)
     try:
-        out = get_distribution(date_range)
+        out = get_distribution(date_range, state, crime)
         if any(r.get("count", 0) > 0 for r in out):
             return out
     except Exception:
         pass
-    return get_distribution_from_csv(date_range)
+    if state == "MA" and not crime:
+        return get_distribution_from_csv(date_range)
+    return out if "out" in locals() else []
 
 
-def _distribution_by_category(date_range: str):
+def _distribution_by_category(date_range: str, state: str = "MA", crime: str | None = None):
     """MongoDB first; fall back to CSV when MongoDB fails or all categories empty."""
+    state = normalize_state(state)
     try:
-        out = get_distribution_by_category(date_range)
+        out = get_distribution_by_category(date_range, state, crime)
         if any(c.get("count", 0) > 0 for c in out):
             return out
     except Exception:
         pass
-    return get_distribution_by_category_from_csv(date_range)
+    if state == "MA" and not crime:
+        return get_distribution_by_category_from_csv(date_range)
+    return out if "out" in locals() else []
 
 
-def _judges():
+def _judges(state: str = "MA", date_range: str = "all", crime: str | None = None):
     """MongoDB first; fall back to CSV when MongoDB fails or returns empty list."""
+    state = normalize_state(state)
     try:
-        out = get_judges_list()
+        out = get_judges_list(state, date_range, crime)
         if out:
             return out
     except Exception:
         pass
-    return get_judges_list_from_csv()
+    if state == "MA" and not crime:
+        return get_judges_list_from_csv()
+    return []
 
 
-def _judge_stats(judge: str, date_range: str = "all"):
+def _judge_stats(judge: str, date_range: str = "all", state: str = "MA", crime: str | None = None):
     """MongoDB first; fall back to CSV when MongoDB fails or returns no comparison."""
+    state = normalize_state(state)
     try:
-        out = get_judge_stats(judge, date_range)
+        out = get_judge_stats(judge, date_range, state, crime)
         if out.get("bailComparison") or out.get("trendData"):
             return out
     except Exception:
         pass
-    return get_judge_stats_from_csv(judge, date_range)
+    if state == "MA" and not crime:
+        return get_judge_stats_from_csv(judge, date_range)
+    return {"bailComparison": [], "trendData": [], "judge": judge}
 
 
 @router.get("/bias-summary")
@@ -130,64 +149,119 @@ def get_outlier_brief(
     )
 
 
+@router.get("/categories")
+def categories():
+    return {"categories": CATEGORY_ORDER}
+
+
 @router.get("/summary")
-def summary(date_range: str = Query("30d", description="30d | 90d | 6m | 1y | 2y | all")):
-    return _summary(date_range)
+def summary(
+    date_range: str = Query("30d", description="30d | 90d | 6m | 1y | 2y | all"),
+    state: str = Query("MA", description="MA | NY | NJ | PA"),
+    crime: str | None = Query(None, description="Crime category"),
+):
+    return _summary(date_range, state, crime)
 
 
 @router.get("/distribution")
-def distribution(date_range: str = Query("30d", description="30d | 90d | 6m | 1y | 2y | all")):
-    return _distribution(date_range)
+def distribution(
+    date_range: str = Query("30d", description="30d | 90d | 6m | 1y | 2y | all"),
+    state: str = Query("MA", description="MA | NY | NJ | PA"),
+    crime: str | None = Query(None, description="Crime category"),
+):
+    return _distribution(date_range, state, crime)
 
 
 @router.get("/distribution-by-category")
-def distribution_by_category(date_range: str = Query("30d", description="30d | 90d | 6m | 1y | 2y | all")):
-    return _distribution_by_category(date_range)
+def distribution_by_category(
+    date_range: str = Query("30d", description="30d | 90d | 6m | 1y | 2y | all"),
+    state: str = Query("MA", description="MA | NY | NJ | PA"),
+    crime: str | None = Query(None, description="Crime category"),
+):
+    return _distribution_by_category(date_range, state, crime)
 
 
 @router.get("/judges")
-def judges():
-    return _judges()
+def judges(
+    state: str = Query("MA", description="MA | NY | NJ | PA"),
+    date_range: str = Query("all", description="30d | 90d | 6m | 1y | 2y | all"),
+    crime: str | None = Query(None, description="Crime category"),
+):
+    return _judges(state, date_range, crime)
 
 
-def _top_judge():
+@router.get("/states")
+def states(date_range: str = Query("all", description="30d | 90d | 6m | 1y | 2y | all")):
     try:
-        name = get_top_judge()
+        return {"states": get_state_summaries(date_range)}
+    except Exception:
+        return {"states": []}
+
+
+def _top_judge(state: str = "MA"):
+    state = normalize_state(state)
+    try:
+        name = get_top_judge(state)
         if name:
             return name
     except Exception:
         pass
-    return get_top_judge_from_csv() or ""
+    if state == "MA":
+        return get_top_judge_from_csv() or ""
+    return ""
 
 
 @router.get("/top-judge")
-def top_judge():
-    return {"name": _top_judge()}
+def top_judge(state: str = Query("MA", description="MA | NY | NJ | PA")):
+    return {"name": _top_judge(state)}
 
 
 @router.get("/judge-stats")
 def judge_stats(
     judge: str = Query(..., description="Judge full name"),
     date_range: str = Query("all", description="30d | 90d | 6m | 1y | 2y | all"),
+    state: str = Query("MA", description="MA | NY | NJ | PA"),
+    crime: str | None = Query(None, description="Crime category"),
 ):
-    return _judge_stats(judge, date_range)
+    return _judge_stats(judge, date_range, state, crime)
 
 
-def _heatmap(date_range: str):
+def _heatmap(date_range: str, state: str = "MA", crime: str | None = None):
     """MongoDB first; fall back to CSV when MongoDB fails or returns no regions."""
+    state = normalize_state(state)
     try:
-        out = get_heatmap(date_range)
-        regions = (out.get("massachusetts") or []) + (out.get("boston") or [])
+        out = get_heatmap(date_range, state, crime)
+        regions = (out.get("counties") or []) + (out.get("massachusetts") or []) + (out.get("boston") or [])
         if any(r.get("medianBail", 0) > 0 for r in regions):
+            return out
+        if state != "MA":
             return out
     except Exception:
         pass
-    return get_heatmap_from_csv(date_range)
+    if state == "MA" and not crime:
+        return get_heatmap_from_csv(date_range)
+    return {"state": state, "counties": [], "massachusetts": [], "boston": []}
 
 
 @router.get("/heatmap")
-def heatmap(date_range: str = Query("all", description="30d | 90d | 6m | 1y | 2y | all")):
-    return _heatmap(date_range)
+def heatmap(
+    date_range: str = Query("all", description="30d | 90d | 6m | 1y | 2y | all"),
+    state: str = Query("MA", description="MA | NY | NJ | PA"),
+    crime: str | None = Query(None, description="Crime category"),
+):
+    return _heatmap(date_range, state, crime)
+
+
+@router.get("/grid")
+def grid(
+    date_range: str = Query("all", description="30d | 90d | 6m | 1y | 2y | all"),
+    state: str = Query("MA", description="MA | NY | NJ | PA"),
+    crime: str | None = Query(None, description="Crime category"),
+):
+    try:
+        return get_grid(date_range, normalize_state(state), crime)
+    except Exception:
+        return {"state": normalize_state(state), "locations": [], "categories": [], "cells": []}
 
 
 @router.get("/recent-record-ids")

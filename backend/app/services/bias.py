@@ -6,7 +6,7 @@ def compute_bias_metrics():
     Compute median bond amounts by crime type and judge.
     Converts NaN to 0 for JSON compliance.
     """
-    data = list(bail_collection.find({}, {"_id": 0}))
+    data = list(bail_collection.find({"$or": [{"state": "MA"}, {"state": {"$exists": False}}, {"state": None}, {"state": ""}]}, {"_id": 0}))
 
     if not data:
         return {"message": "No data found in the database."}

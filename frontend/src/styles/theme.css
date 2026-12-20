@@ -2,6 +2,7 @@
 
 :root {
   --font-size: 16px;
+  --bl-focus: #0f62fe;
   --background: #ffffff;
   --foreground: oklch(0.145 0 0);
   --card: #ffffff;
@@ -121,7 +122,7 @@
 
 @layer base {
   * {
-    @apply border-border outline-ring/50;
+    @apply border-border;
   }
 
   body {
@@ -135,6 +136,34 @@
 
   html {
     font-size: var(--font-size);
+    overflow-x: hidden;
+    font-feature-settings: "zero" 1;
+    font-variant-numeric: slashed-zero tabular-nums;
+  }
+
+  body {
+    overflow-x: hidden;
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--bl-focus);
+    outline-offset: 2px;
+  }
+
+  button,
+  [role="tab"] {
+    white-space: nowrap;
+    font-weight: 600;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    *,
+    *::before,
+    *::after {
+      animation-duration: 0.01ms !important;
+      animation-iteration-count: 1 !important;
+      transition-duration: 0.01ms !important;
+    }
   }
 
   h1 {

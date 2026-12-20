@@ -10,37 +10,93 @@ async function request(path: string, opts?: RequestInit) {
   return res.json();
 }
 
-export async function fetchSummary(dateRange: string) {
-  return request(`/analytics/summary?date_range=${encodeURIComponent(dateRange)}`);
+function analyticsQuery(dateRange: string, state = "MA", crime?: string | null) {
+  const params = new URLSearchParams({ date_range: dateRange, state });
+  if (crime) params.set("crime", crime);
+  return params.toString();
 }
 
-export async function fetchDistribution(dateRange: string) {
-  return request(`/analytics/distribution?date_range=${encodeURIComponent(dateRange)}`);
+export async function fetchSummary(dateRange: string, state = "MA", crime?: string | null) {
+  return request(`/analytics/summary?${analyticsQuery(dateRange, state, crime)}`);
+}
+
+export async function fetchDistribution(dateRange: string, state = "MA", crime?: string | null) {
+  return request(`/analytics/distribution?${analyticsQuery(dateRange, state, crime)}`);
 }
 
 export interface DistributionByCategoryEntry {
   category: string;
   count: number;
+  medianBail?: number;
   histogram: { range: string; count: number }[];
 }
 
-export async function fetchDistributionByCategory(dateRange: string): Promise<DistributionByCategoryEntry[]> {
-  const data = await request(`/analytics/distribution-by-category?date_range=${encodeURIComponent(dateRange)}`);
+export async function fetchDistributionByCategory(
+  dateRange: string,
+  state = "MA",
+  crime?: string | null,
+): Promise<DistributionByCategoryEntry[]> {
+  const data = await request(`/analytics/distribution-by-category?${analyticsQuery(dateRange, state, crime)}`);
   return Array.isArray(data) ? data : [];
 }
 
-export async function fetchJudges() {
-  return request("/analytics/judges");
+export async function fetchCategories(): Promise<string[]> {
+  const data = await request("/analytics/categories");
+  return Array.isArray(data?.categories) ? data.categories : [];
 }
 
-export async function fetchJudgeStats(judge: string, dateRange: string = "all") {
+export interface GridCell {
+  location: string;
+  category: string;
+  medianBail: number;
+  count: number;
+}
+
+export interface GridResponse {
+  state: string;
+  locations: string[];
+  categories: string[];
+  cells: GridCell[];
+}
+
+export async function fetchGrid(dateRange: string, state = "MA", crime?: string | null): Promise<GridResponse> {
+  const data = await request(`/analytics/grid?${analyticsQuery(dateRange, state, crime)}`);
+  return {
+    state: data?.state ?? state,
+    locations: Array.isArray(data?.locations) ? data.locations : [],
+    categories: Array.isArray(data?.categories) ? data.categories : [],
+    cells: Array.isArray(data?.cells) ? data.cells : [],
+  };
+}
+
+export async function fetchJudges(state = "MA", dateRange = "all", crime?: string | null) {
+  return request(`/analytics/judges?${analyticsQuery(dateRange, state, crime)}`);
+}
+
+export async function fetchJudgeStats(
+  judge: string,
+  dateRange: string = "all",
+  state = "MA",
+  crime?: string | null,
+) {
   return request(
-    `/analytics/judge-stats?judge=${encodeURIComponent(judge)}&date_range=${encodeURIComponent(dateRange)}`
+    `/analytics/judge-stats?judge=${encodeURIComponent(judge)}&${analyticsQuery(dateRange, state, crime)}`
   );
 }
 
-export async function fetchHeatmap(dateRange: string) {
-  return request(`/analytics/heatmap?date_range=${encodeURIComponent(dateRange)}`);
+export async function fetchHeatmap(dateRange: string, state = "MA", crime?: string | null) {
+  return request(`/analytics/heatmap?${analyticsQuery(dateRange, state, crime)}`);
+}
+
+export interface StateSummary {
+  state: string;
+  total_cases: number;
+  median_bond: number;
+}
+
+export async function fetchStateSummaries(dateRange: string): Promise<StateSummary[]> {
+  const data = await request(`/analytics/states?date_range=${encodeURIComponent(dateRange)}`);
+  return Array.isArray(data?.states) ? data.states : [];
 }
 
 export async function fetchTts(text: string): Promise<Blob> {

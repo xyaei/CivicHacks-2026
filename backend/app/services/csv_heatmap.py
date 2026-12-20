@@ -245,16 +245,19 @@ def get_distribution_by_category_from_csv(date_range: str) -> list:
         crime = (r.get("crime_committed") or r.get("crime") or "").strip()
         cat = categorize(crime)
         if cat not in by_category:
-            by_category[cat] = {"count": 0, "buckets": {k: 0 for k in bucket_keys}}
+            by_category[cat] = {"count": 0, "buckets": {k: 0 for k in bucket_keys}, "bonds": []}
         by_category[cat]["count"] += 1
+        by_category[cat]["bonds"].append(b)
         bk = _bond_to_bucket(b)
         by_category[cat]["buckets"][bk] = by_category[cat]["buckets"].get(bk, 0) + 1
     out = []
     for cat in CATEGORY_ORDER:
-        data = by_category.get(cat, {"count": 0, "buckets": {k: 0 for k in bucket_keys}})
+        data = by_category.get(cat, {"count": 0, "buckets": {k: 0 for k in bucket_keys}, "bonds": []})
+        bonds = data.get("bonds") or []
         out.append({
             "category": cat,
             "count": data["count"],
+            "medianBail": int(round(statistics.median(bonds), 2)) if bonds else 0,
             "histogram": [{"range": _DIST_LABELS[str(k)], "count": data["buckets"].get(k, 0)} for k in bucket_keys],
         })
     return out

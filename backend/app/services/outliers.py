@@ -7,7 +7,7 @@ def detect_judge_outliers():
     A judge is flagged if their median bond for a crime
     is 1.5x higher than the court median for that crime.
     """
-    data = list(bail_collection.find({}, {"_id": 0}))
+    data = list(bail_collection.find({"$or": [{"state": "MA"}, {"state": {"$exists": False}}, {"state": None}, {"state": ""}]}, {"_id": 0}))
 
     if not data:
         return {"message": "No data found in the database."}

@@ -5,7 +5,8 @@
   "type": "module",
   "scripts": {
     "build": "vite build",
-    "dev": "vite"
+    "dev": "vite",
+    "prototype": "vite --host 127.0.0.1 --port 5173"
   },
   "dependencies": {
     "@radix-ui/react-dialog": "1.1.6",

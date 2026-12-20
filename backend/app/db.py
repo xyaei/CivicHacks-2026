@@ -25,7 +25,7 @@ if MONGODB_URI:
         client.admin.command("ping")
         db = client["bailinfo"]
         bail_collection = db["cases"]
-        for field in ("file_date", "judge", "crime_committed", "id", "solana_tx", "court_division"):
+        for field in ("file_date", "judge", "crime_committed", "id", "solana_tx", "court_division", "state", "record_id", "canonical_county"):
             bail_collection.create_index(field)
     except Exception as exc:
         print(f"MongoDB unavailable, analytics will fall back to CSV: {exc}")
