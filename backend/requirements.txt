@@ -6,3 +6,4 @@ certifi
 pandas
 google-genai
 httpx
+openpyxl

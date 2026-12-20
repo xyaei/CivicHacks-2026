@@ -1,5 +1,13 @@
 #!/usr/bin/env python3
-"""Collect Pennsylvania public criminal case records from the official UJS API.
+"""Collect Pennsylvania public criminal case records from the UJS case service.
+
+TURNED OFF BY DEFAULT. services.pacourts.us is not a published API: it has no public
+documentation or terms of use, and this script finds cases by guessing docket numbers.
+Pennsylvania has an official way to get this data instead: a "Request for court data"
+(one-time or recurring) to AOPC Information Technology, ediin@pacourts.us,
+https://www.pacourts.us/page/1624. Use this script only if the AOPC confirms in writing
+that automated use of this service is allowed, then set PA_UJS_API_PERMISSION=granted.
+
 
 Sources:
 - https://services.pacourts.us/public/v1/cases/search  (POST docketNumber)
@@ -293,6 +301,14 @@ def collect(target: int, workers: int, years: list[int], courts: list[str]) -> d
 
 
 def main() -> None:
+    import os
+
+    if os.getenv("PA_UJS_API_PERMISSION") != "granted":
+        raise SystemExit(
+            "collect_pa.py is turned off: services.pacourts.us is not a published API.\n"
+            "Request the data from the AOPC instead (https://www.pacourts.us/page/1624, ediin@pacourts.us).\n"
+            "If the AOPC confirms automated use is allowed, set PA_UJS_API_PERMISSION=granted."
+        )
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--target", type=int, default=1000)
     parser.add_argument("--workers", type=int, default=1)

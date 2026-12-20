@@ -1,33 +1,18 @@
-import pandas as pd
-from app.db import bail_collection
+"""Median bond for every judge and charge, with the number of cases behind each median."""
+import statistics
+from collections import defaultdict
 
-def compute_bias_metrics():
-    """
-    Compute median bond amounts by crime type and judge.
-    Converts NaN to 0 for JSON compliance.
-    """
-    data = list(bail_collection.find({"$or": [{"state": "MA"}, {"state": {"$exists": False}}, {"state": None}, {"state": ""}]}, {"_id": 0}))
+from app.services.aggregations import load_rows
 
-    if not data:
+
+def compute_bias_metrics(state: str = "MA"):
+    groups = defaultdict(list)
+    for r in load_rows("all", state):
+        if r["bond"] is not None and r["judge"] and r["charge"]:
+            groups[(r["charge"], r["judge"])].append(r["bond"])
+    if not groups:
         return {"message": "No data found in the database."}
-
-    df = pd.DataFrame(data)
-
-    # Ensure required columns exist
-    required_columns = ["crime_committed", "judge", "bond"]
-    for col in required_columns:
-        if col not in df.columns:
-            return {"error": f"Column '{col}' not found in the data."}
-
-    # Compute median bond by crime and judge
-    summary = (
-        df.groupby(["crime_committed", "judge"])["bond"]
-        .median()
-        .reset_index()
-        .rename(columns={"bond": "median_bond"})
-    )
-
-    # Fill NaN values with 0
-    summary["median_bond"] = summary["median_bond"].fillna(0)
-
-    return summary.to_dict(orient="records")
+    return [
+        {"charge": c, "judge": j, "median_bond": round(statistics.median(b), 2), "cases": len(b)}
+        for (c, j), b in sorted(groups.items())
+    ]

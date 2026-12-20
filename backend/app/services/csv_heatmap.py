@@ -5,10 +5,11 @@ and court → Boston neighborhood mapping. Supports date_range filtering (30d, 9
 import csv
 import statistics
 from collections import defaultdict
-from datetime import datetime, timedelta
 from pathlib import Path
 
+from app.services.common import MIN_CASES_FOR_MEDIAN, days_for, window_start
 from app.services.crime_categories import categorize, CATEGORY_ORDER
+from app.services.stats import judge_stats, normalize_row
 
 # Canonical court_division (normalized) → Massachusetts county
 COURT_TO_COUNTY = {
@@ -116,16 +117,6 @@ def _parse_date(s: str):
     return None
 
 
-def _date_in_range(file_date_str, days: int | None, today: datetime) -> bool:
-    if days is None:
-        return True
-    d = _parse_date(file_date_str)
-    if not d:
-        return False
-    start = (today - timedelta(days=days)).date()
-    return d.date() >= start
-
-
 _CSV_ROWS: list[dict] | None = None
 
 
@@ -143,30 +134,27 @@ def _load_csv():
     return _CSV_ROWS
 
 
-def get_recent_record_ids(limit: int = 10) -> list[str]:
-    """Return last N record IDs from CSV as MA-{id} for blockchain verify."""
-    rows = _load_csv()
-    if not rows:
-        return []
-    tail = rows[-limit:] if len(rows) >= limit else rows
-    out = []
-    for r in tail:
-        raw_id = (r.get("id") or "").strip()
-        if raw_id:
-            out.append(f"MA-{raw_id}")
-    return list(reversed(out))  # oldest of the 10 first, so "last 10" order
-
-
 # Buckets for distribution (match backend aggregations)
 _DIST_BOUNDS = [0, 2000, 5000, 10000, 25000, 50000, 1_000_000]
 _DIST_LABELS = {"0": "$0-2K", "2000": "$2K-5K", "5000": "$5K-10K", "10000": "$10K-25K", "25000": "$25K-50K", "50000": "$50K+"}
 
 
+def latest_file_date_csv(rows=None):
+    rows = rows if rows is not None else _load_csv()
+    dates = [(r.get("file_date") or "")[:10] for r in rows if (r.get("file_date") or "").strip()]
+    return max(dates) if dates else None
+
+
 def _filter_rows_by_date(rows: list, date_range: str) -> list:
-    days_map = {"30d": 30, "90d": 90, "6m": 180, "1y": 365, "2y": 730, "all": None}
-    days = days_map.get(date_range, None)
-    today = datetime.utcnow()
-    return [r for r in rows if _date_in_range(r.get("file_date") or r.get("date") or "", days, today)]
+    """Rows filed in the last N days of the data (the window ends at the newest file_date)."""
+    start = window_start(days_for(date_range), latest_file_date_csv(rows))
+    if not start:
+        return rows
+    return [r for r in rows if (r.get("file_date") or "")[:10] >= start]
+
+
+def load_rows_from_csv(date_range: str = "all") -> list:
+    return [normalize_row(r) for r in _filter_rows_by_date(_load_csv(), date_range)]
 
 
 def _bond_val(r: dict) -> float | None:
@@ -184,27 +172,27 @@ def get_summary_from_csv(date_range: str) -> dict:
     """Summary from CSV when MongoDB is unavailable or empty."""
     rows = _load_csv()
     filtered = _filter_rows_by_date(rows, date_range)
-    bonds = []
-    crimes = []
+    bonds, cash, charges = [], [], {}
     for r in filtered:
         b = _bond_val(r)
         if b is not None:
             bonds.append(b)
-        c = (r.get("crime_committed") or r.get("crime") or "").strip()
-        if c:
-            crimes.append(c)
-    n = len(bonds)
-    if n == 0:
-        return {"total_cases": 0, "median_bond": 0, "mean_bond": 0, "most_common_crime": ""}
-    median_bond = round(statistics.median(bonds), 2)
-    mean_bond = round(statistics.mean(bonds), 2)
-    most_common = ""
-    if crimes:
-        counts = {}
-        for c in crimes:
-            counts[c] = counts.get(c, 0) + 1
-        most_common = max(counts, key=counts.get)
-    return {"total_cases": n, "median_bond": median_bond, "mean_bond": mean_bond, "most_common_crime": most_common}
+        c = _bond_val({"bond": r.get("cash")})
+        if c is not None:
+            cash.append(c)
+        charge = (r.get("crime_committed") or r.get("crime") or "").strip()
+        if charge:
+            charges[charge] = charges.get(charge, 0) + 1
+    return {
+        "total_cases": len(filtered),
+        "cases_with_bond": len(bonds),
+        "median_bond": round(statistics.median(bonds), 2) if bonds else None,
+        "mean_bond": round(statistics.mean(bonds), 2) if bonds else None,
+        "median_cash": round(statistics.median(cash), 2) if cash else None,
+        "most_common_charge": max(charges, key=charges.get) if charges else "",
+        "data_through": latest_file_date_csv(rows),
+        "source": "csv_snapshot",
+    }
 
 
 def get_distribution_from_csv(date_range: str) -> list:
@@ -253,11 +241,11 @@ def get_distribution_by_category_from_csv(date_range: str) -> list:
     out = []
     for cat in CATEGORY_ORDER:
         data = by_category.get(cat, {"count": 0, "buckets": {k: 0 for k in bucket_keys}, "bonds": []})
-        bonds = data.get("bonds") or []
+        bonds = data["bonds"]
         out.append({
             "category": cat,
             "count": data["count"],
-            "medianBail": int(round(statistics.median(bonds), 2)) if bonds else 0,
+            "medianBail": round(statistics.median(bonds), 2) if len(bonds) >= MIN_CASES_FOR_MEDIAN else None,
             "histogram": [{"range": _DIST_LABELS[str(k)], "count": data["buckets"].get(k, 0)} for k in bucket_keys],
         })
     return out
@@ -294,130 +282,88 @@ def _norm_judge(s: str) -> str:
 
 
 def get_judge_stats_from_csv(judge: str, date_range: str = "all") -> dict:
-    """Per-judge bail comparison from CSV when MongoDB is unavailable. date_range: 30d, 90d, 6m, 1y, 2y, all."""
-    judge = (judge or "").strip()
-    if not judge:
-        return {"bailComparison": [], "trendData": [], "judge": judge}
-    judge_n = _norm_judge(judge)
-    rows = _load_csv()
-    rows = _filter_rows_by_date(rows, date_range)
-    by_crime_judge = {}
-    for r in rows:
-        j = (r.get("judge") or "").strip()
-        b = _bond_val(r)
-        if b is None:
-            continue
-        c = (r.get("crime_committed") or r.get("crime") or "Unknown").strip() or "Unknown"
-        if c not in by_crime_judge:
-            by_crime_judge[c] = {}
-        if j not in by_crime_judge[c]:
-            by_crime_judge[c][j] = []
-        by_crime_judge[c][j].append(b)
-    your_by_crime = {}
-    court_median_by_crime = {}
-    for crime, judges in by_crime_judge.items():
-        all_bonds = []
-        for j, bonds in judges.items():
-            all_bonds.extend(bonds)
-            if _norm_judge(j) == judge_n:
-                your_by_crime[crime] = {"your": round(statistics.median(bonds), 2) if bonds else 0, "court_avg": 0}
-        if all_bonds:
-            court_median_by_crime[crime] = round(statistics.median(all_bonds), 2)
-    for c in your_by_crime:
-        your_by_crime[c]["court_avg"] = court_median_by_crime.get(c, 0)
-    # Only show charges this judge has actually decided
-    bail_comparison = []
-    for crime in sorted(your_by_crime.keys())[:8]:
-        your = your_by_crime[crime]["your"]
-        court_avg = court_median_by_crime.get(crime, 0)
-        label = (crime[:40] + "…") if len(crime) > 40 else crime
-        bail_comparison.append({"category": label, "your": your, "peers": court_avg, "courtAvg": court_avg})
+    """Per-judge comparison from the CSV snapshot. Same rules as the database version."""
+    if not (judge or "").strip():
+        return {"bailComparison": [], "trendData": [], "judge": judge or ""}
+    out = judge_stats(load_rows_from_csv(date_range), judge)
+    out["source"] = "csv_snapshot"
+    return out
 
-    # Monthly trend: judge median vs court median by month
-    by_month_judge = defaultdict(list)
-    by_month_court = defaultdict(list)
-    for r in rows:
-        b = _bond_val(r)
-        if b is None:
-            continue
-        fd = (r.get("file_date") or r.get("date") or "").strip()
-        month = fd[:7] if len(fd) >= 7 else (fd[-4:] + "-" + fd[:2] if fd else "")
-        if not month or len(month) != 7:
-            continue
-        by_month_court[month].append(b)
-        if _norm_judge((r.get("judge") or "").strip()) == judge_n:
-            by_month_judge[month].append(b)
-    months = sorted(set(by_month_judge) | set(by_month_court))[-12:]
-    trend_data = [
-        {
-            "label": m[5:7] if len(m) >= 7 else m,
-            "your": round(statistics.median(by_month_judge[m]), 2) if by_month_judge[m] else 0,
-            "peers": round(statistics.median(by_month_court[m]), 2) if by_month_court[m] else 0,
-        }
-        for m in months
-    ]
-    return {"bailComparison": bail_comparison, "trendData": trend_data, "judge": judge}
+
+def _area_for(r: dict, canonical_key: str, mapping: dict) -> str:
+    area = (r.get(canonical_key) or "").strip()
+    if area:
+        return area
+    court = _normalize(r.get("court_division") or r.get("court_location") or "")
+    for key, name in sorted(mapping.items(), key=lambda x: -len(x[0])):
+        if key in court:
+            return name
+    return ""
+
+
+def _cell(bonds: list) -> dict:
+    """Median only when there are enough cases; the count is always included."""
+    enough = len(bonds) >= MIN_CASES_FOR_MEDIAN
+    return {
+        "medianBail": round(statistics.median(bonds), 2) if bonds and enough else None,
+        "cases": len(bonds),
+        "enoughData": enough,
+    }
 
 
 def get_heatmap_from_csv(date_range: str) -> dict:
-    """
-    Returns { "massachusetts": [ { "name": "Suffolk", "medianBail": 5000 }, ... ],
-              "boston": [ { "name": "Roxbury", "medianBail": 3000 }, ... ] }
-    date_range: "30d" | "90d" | "6m" | "1y" | "2y" | "all"
-    """
-    days_map = {"30d": 30, "90d": 90, "6m": 180, "1y": 365, "2y": 730, "all": None}
-    days = days_map.get(date_range, None)
-    today = datetime.utcnow()
+    """Median bond by county and by Boston court area, grouped by the court that heard the case.
 
-    rows = _load_csv()
-    by_county = defaultdict(list)
-    by_boston = defaultdict(list)
-
+    Each entry: { name, medianBail (None when fewer than MIN_CASES_FOR_MEDIAN cases), cases, enoughData }.
+    """
+    rows = _filter_rows_by_date(_load_csv(), date_range)
+    by_county, by_boston = defaultdict(list), defaultdict(list)
     for r in rows:
-        file_date = r.get("file_date") or r.get("date") or ""
-        if not _date_in_range(file_date, days, today):
+        bond = _bond_val(r)
+        if bond is None:
             continue
-        raw_bond = (r.get("bond") or "").strip()
-        if raw_bond == "":
-            continue
-        try:
-            bond = float(raw_bond)
-        except ValueError:
-            continue
-        if bond < 0:
-            continue
-
-        county = (r.get("canonical_county") or "").strip()
-        if not county:
-            court = _normalize(r.get("court_division") or r.get("court_location") or "")
-            if court:
-                for key, name in sorted(COURT_TO_COUNTY.items(), key=lambda x: -len(x[0])):
-                    if key in court:
-                        county = name
-                        break
+        county = _area_for(r, "canonical_county", COURT_TO_COUNTY)
         if county:
             by_county[county].append(bond)
-
-        boston = (r.get("canonical_boston") or "").strip()
-        if not boston:
-            court = _normalize(r.get("court_division") or r.get("court_location") or "")
-            if court:
-                for key, name in sorted(COURT_TO_BOSTON.items(), key=lambda x: -len(x[0])):
-                    if key in court:
-                        boston = name
-                        break
+        boston = _area_for(r, "canonical_boston", COURT_TO_BOSTON)
         if boston:
             by_boston[boston].append(bond)
+    return {
+        "massachusetts": [{"name": c, **_cell(by_county.get(c, []))} for c in COUNTIES_ORDER],
+        "boston": [{"name": n, **_cell(by_boston.get(n, []))} for n in BOSTON_ORDER],
+        "minCases": MIN_CASES_FOR_MEDIAN,
+        "data_through": latest_file_date_csv(),
+        "source": "csv_snapshot",
+    }
 
-    def med(vals):
-        return round(statistics.median(vals), 2) if vals else 0
 
-    massachusetts = [
-        {"name": c, "medianBail": int(med(by_county.get(c, [])))}
-        for c in COUNTIES_ORDER
-    ]
-    boston = [
-        {"name": n, "medianBail": int(med(by_boston.get(n, [])))}
-        for n in BOSTON_ORDER
-    ]
-    return {"massachusetts": massachusetts, "boston": boston}
+def get_heatmap_grid_from_csv(date_range: str) -> dict:
+    """Median bond for each area and charge category, from real cases only."""
+    rows = _filter_rows_by_date(_load_csv(), date_range)
+    grid = {"massachusetts": defaultdict(list), "boston": defaultdict(list)}
+    for r in rows:
+        bond = _bond_val(r)
+        if bond is None:
+            continue
+        category = categorize((r.get("crime_committed") or r.get("crime") or "").strip())
+        county = _area_for(r, "canonical_county", COURT_TO_COUNTY)
+        if county:
+            grid["massachusetts"][(county, category)].append(bond)
+        boston = _area_for(r, "canonical_boston", COURT_TO_BOSTON)
+        if boston:
+            grid["boston"][(boston, category)].append(bond)
+
+    def build(region: str, areas: list) -> list:
+        return [
+            {"location": a, "category": c, **_cell(grid[region].get((a, c), []))}
+            for a in areas
+            for c in CATEGORY_ORDER
+        ]
+
+    return {
+        "categories": CATEGORY_ORDER,
+        "massachusetts": build("massachusetts", COUNTIES_ORDER),
+        "boston": build("boston", BOSTON_ORDER),
+        "minCases": MIN_CASES_FOR_MEDIAN,
+        "source": "csv_snapshot",
+    }

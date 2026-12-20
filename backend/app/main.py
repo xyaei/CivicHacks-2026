@@ -1,9 +1,8 @@
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from app.routes import analytics, blockchain
 from app.routes import chat
 from app.routes import tts
-from app.routes.blockchain import stored_signature
 
 app = FastAPI(title="JusticeHack Bail Analytics API")
 
@@ -32,11 +31,3 @@ app.include_router(tts.router)
 @app.get("/")
 def root():
     return {"message": "Welcome to the Bail Analytics API. Use /analytics/* endpoints."}
-
-
-@app.get("/tx/{record_id}")
-def transaction_for_record(record_id: str):
-    signature = stored_signature(record_id)
-    if not signature:
-        raise HTTPException(status_code=404, detail="Transaction not found")
-    return {"transaction": signature}

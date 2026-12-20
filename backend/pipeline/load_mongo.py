@@ -1,117 +1,71 @@
 #!/usr/bin/env python3
-"""Load extracted NY, NJ, and PA public records into MongoDB bailinfo.cases.
+"""Load the NY (and, once authorized, PA) extracts into MongoDB bailinfo.cases.
 
-Existing Massachusetts documents are tagged with state=MA and record_id=MA-{id}.
-New rows keep the BailLens field template and add state plus record_id.
+This now goes through the ingestion pipeline (backend/ingest) instead of writing directly:
+
+* records are matched by their own stable id (record_id: NY-<case id>, PA-<docket>), so
+  reloading a state updates records in place instead of deleting and re-inserting them
+* no numeric id offsets (NY used to get 10,000,000 + row number, which collided with 215
+  Massachusetts ids and changed on every run)
+* every row is validated, defendant names are never written, and changed records keep their
+  previous version in case_versions
+* the blockchain worker picks up new and changed records and certifies them in Merkle batches
+
+New Jersey is not loaded (see ingest/sources/state_extracts.py).
+
+Usage, from backend/:
+    python pipeline/load_mongo.py            # NY and PA extracts that exist in pipeline/out
+    python pipeline/load_mongo.py --dry-run  # validate only
 """
-
 from __future__ import annotations
 
-import json
-import os
+import argparse
+import sys
 from pathlib import Path
 
-import certifi
-from dotenv import load_dotenv
-from pymongo import MongoClient, UpdateOne
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-ROOT = Path(__file__).resolve().parents[1]
-OUT_DIR = Path(__file__).resolve().parent / "out"
-load_dotenv(ROOT / ".env")
-
-STATE_FILES = {
-    "NY": OUT_DIR / "ny_cases.jsonl",
-    "NJ": OUT_DIR / "nj_records.jsonl",
-    "PA": OUT_DIR / "pa_cases.jsonl",
-}
-ID_OFFSET = {"NY": 10_000_000, "NJ": 20_000_000, "PA": 30_000_000}
-BATCH = 1000
+from ingest import config, pipeline  # noqa: E402
+from ingest.sources.state_extracts import StateExtractsSource  # noqa: E402
+from ingest.store import DryRunStore, MongoStore  # noqa: E402
 
 
-def connect():
-    uri = os.getenv("MONGODB_URI")
-    if not uri:
-        raise SystemExit("MONGODB_URI is missing from backend/.env")
-    client = MongoClient(uri, tlsCAFile=certifi.where(), serverSelectionTimeoutMS=8000)
-    client.admin.command("ping")
-    return client["bailinfo"]["cases"]
+def backfill_massachusetts(db) -> int:
+    """Tag rows stored before multi-state support with state=MA and record_id=MA-{id}."""
+    cases = db["cases"]
+    legacy = {"$or": [{"state": {"$exists": False}}, {"state": None}, {"state": ""}]}
+    tagged = cases.update_many(legacy, {"$set": {"state": "MA"}}).modified_count
+    for doc in cases.find({"state": "MA", "id": {"$exists": True}, "record_id": {"$exists": False}}, {"_id": 1, "id": 1}):
+        cases.update_one({"_id": doc["_id"]}, {"$set": {"record_id": f"MA-{doc['id']}"}})
+        tagged += 1
+    cases.create_index("record_id", unique=True, partialFilterExpression={"record_id": {"$type": "string"}})
+    for field in ("state", "canonical_county", "solana_status"):
+        cases.create_index(field)
+    return tagged
 
 
-def backfill_massachusetts(coll) -> int:
-    result = coll.update_many(
-        {"$or": [{"state": {"$exists": False}}, {"state": None}, {"state": ""}]},
-        {"$set": {"state": "MA"}},
-    )
-    tagged = 0
-    for doc in coll.find({"state": "MA", "id": {"$exists": True}}, {"_id": 1, "id": 1, "record_id": 1}):
-        record_id = f"MA-{doc['id']}"
-        if doc.get("record_id") != record_id:
-            coll.update_one({"_id": doc["_id"]}, {"$set": {"record_id": record_id}})
-            tagged += 1
-    return result.modified_count + tagged
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--dry-run", action="store_true")
+    parser.add_argument("--states", default="NY,PA")
+    args = parser.parse_args()
 
+    source = StateExtractsSource(states=args.states.split(","))
+    if args.dry_run:
+        store = DryRunStore(config.DRY_RUN_DIR)
+    else:
+        from app.db import db
 
-def _clean(row: dict, state: str, seq: int) -> dict:
-    record_id = row.get("record_id") or f"{state}-{row.get('case_number') or seq}"
-    return {
-        "id": ID_OFFSET[state] + seq,
-        "record_id": record_id,
-        "state": state,
-        "case_number": row.get("case_number"),
-        "case_title": row.get("case_title") or record_id,
-        "court_department": row.get("court_department"),
-        "court_division": row.get("court_division") or row.get("canonical_county"),
-        "court_location": row.get("court_location") or row.get("court_division"),
-        "case_type": row.get("case_type") or "Criminal",
-        "case_status": row.get("case_status"),
-        "file_date": row.get("file_date"),
-        "defendant_name": None,
-        "judge": row.get("judge"),
-        "bond": row.get("bond"),
-        "cash": row.get("cash"),
-        "crime_committed": row.get("crime_committed"),
-        "defense_lawyer": row.get("defense_lawyer"),
-        "date": row.get("date") or row.get("file_date"),
-        "canonical_county": row.get("canonical_county"),
-        "source": row.get("source"),
-    }
-
-
-def load_state(coll, state: str, path: Path) -> int:
-    if not path.exists():
-        raise SystemExit(f"missing extract: {path}")
-    coll.delete_many({"state": state})
-    batch = []
-    loaded = 0
-    with path.open() as fh:
-        for line in fh:
-            row = json.loads(line)
-            loaded += 1
-            batch.append(_clean(row, state, loaded))
-            if len(batch) >= BATCH:
-                coll.insert_many(batch, ordered=False)
-                batch.clear()
-                if loaded % 20000 == 0:
-                    print(f"{state}: inserted {loaded}", flush=True)
-    if batch:
-        coll.insert_many(batch, ordered=False)
-    return loaded
-
-
-def main() -> None:
-    coll = connect()
-    coll.create_index("state")
-    coll.create_index("record_id")
-    coll.create_index("canonical_county")
-    ma = backfill_massachusetts(coll)
-    print(f"MA tagged updates: {ma}")
-    summary = {"MA": coll.count_documents({"state": "MA"})}
-    for state, path in STATE_FILES.items():
-        summary[state] = load_state(coll, state, path)
-        print(f"{state}: loaded {summary[state]}")
-    summary["total"] = coll.count_documents({})
-    print(json.dumps(summary, indent=2))
+        if db is None:
+            sys.exit("MONGODB_URI is not set in backend/.env (or MongoDB is unreachable).")
+        print(f"MA rows tagged: {backfill_massachusetts(db)}")
+        store = MongoStore(db)
+    report = pipeline.run(source, store)
+    for f in report["files"]:
+        print(f"{Path(f['ref']).name}: {f.get('new', 0)} new, {f.get('updated', 0)} updated, "
+              f"{f.get('unchanged', 0)} unchanged, {f.get('invalid', 0)} invalid")
+    return 0
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

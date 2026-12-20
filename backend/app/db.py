@@ -8,6 +8,8 @@ from dotenv import load_dotenv
 load_dotenv(Path(__file__).resolve().parents[1] / ".env")
 
 MONGODB_URI = os.getenv("MONGODB_URI")
+MONGODB_DB = os.getenv("MONGODB_DB", "bailinfo")
+MONGODB_CASES_COLLECTION = os.getenv("MONGODB_CASES_COLLECTION", "cases")
 
 # Names must match the cluster: database = "bailinfo", collection = "cases"
 client = None
@@ -23,8 +25,8 @@ if MONGODB_URI:
             serverSelectionTimeoutMS=5000,
         )
         client.admin.command("ping")
-        db = client["bailinfo"]
-        bail_collection = db["cases"]
+        db = client[MONGODB_DB]
+        bail_collection = db[MONGODB_CASES_COLLECTION]
         for field in ("file_date", "judge", "crime_committed", "id", "solana_tx", "court_division", "state", "record_id", "canonical_county"):
             bail_collection.create_index(field)
     except Exception as exc:

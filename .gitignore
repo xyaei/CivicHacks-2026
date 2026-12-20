@@ -30,3 +30,7 @@ test-ledger
 # Collected public-record extracts and downloaded source files
 backend/pipeline/out/
 backend/pipeline/raw/
+
+# Ingestion working files and test caches
+backend/ingest_data/
+.pytest_cache/

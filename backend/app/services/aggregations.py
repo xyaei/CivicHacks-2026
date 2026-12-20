@@ -4,10 +4,12 @@ Date filtering uses file_date (YYYY-MM-DD) when present.
 """
 import logging
 import statistics
-from datetime import datetime, timedelta
+import time
 from typing import Optional
 
 from app.db import bail_collection
+from app.services.common import MIN_CASES_FOR_MEDIAN, days_for, window_start
+from app.services.stats import judge_stats, normalize_row
 from app.services.crime_categories import categorize, CATEGORY_ORDER, normalize_category
 from app.services.csv_heatmap import (
     BOSTON_ORDER,
@@ -23,7 +25,8 @@ DISTRIBUTION_BOUNDS = [0, 2000, 5000, 10000, 25000, 50000, 1_000_000]
 DISTRIBUTION_LABELS = [
     "$0-2K", "$2K-5K", "$5K-10K", "$10K-25K", "$25K-50K", "$50K+"
 ]
-SUPPORTED_STATES = {"MA", "NY", "NJ", "PA"}
+# New Jersey is not loaded: the only NJ files available were sample reports, not case data.
+SUPPORTED_STATES = {"MA", "NY", "PA"}
 NATIONAL_STATES = {"US", "ALL", "USA"}
 _CATEGORY_CRIMES: dict[str, list[str]] | None = None
 
@@ -35,12 +38,34 @@ def normalize_state(state: Optional[str]) -> str:
     return value if value in SUPPORTED_STATES else "MA"
 
 
-def _date_range_filter(days: Optional[int]):
-    """Return a $match stage for file_date >= (today - days), or None for no filter."""
-    if days is None:
-        return {}
-    start = (datetime.utcnow() - timedelta(days=days)).strftime("%Y-%m-%d")
-    return {"file_date": {"$gte": start}}
+_LATEST: dict[str, tuple[float, Optional[str]]] = {}
+
+
+def latest_file_date(state: Optional[str] = "MA") -> Optional[str]:
+    """Newest file_date for a state (cached 5 minutes). Date windows count back from it."""
+    code = normalize_state(state)
+    hit = _LATEST.get(code)
+    if hit and time.time() - hit[0] < 300:
+        return hit[1]
+    doc = None
+    if bail_collection is not None:
+        doc = bail_collection.find_one(
+            {"$and": [state_filter(code), {"file_date": {"$type": "string", "$ne": ""}}]},
+            {"file_date": 1},
+            sort=[("file_date", -1)],
+        )
+    value = (doc or {}).get("file_date")
+    _LATEST[code] = (time.time(), value)
+    return value
+
+
+def _date_range_filter(days: Optional[int], state: Optional[str] = "MA"):
+    """file_date within the last N days of the state's data (not of today), or {} for all.
+
+    The data can lag months behind today; counting back from today made "Last 30 days" empty.
+    """
+    start = window_start(days, latest_file_date(state) if days is not None else None)
+    return {"file_date": {"$gte": start}} if start else {}
 
 
 def state_filter(state: Optional[str] = "MA") -> dict:
@@ -49,7 +74,7 @@ def state_filter(state: Optional[str] = "MA") -> dict:
     if code == "US":
         return {
             "$or": [
-                {"state": {"$in": ["MA", "NY", "NJ", "PA"]}},
+                {"state": {"$in": sorted(SUPPORTED_STATES)}},
                 {"state": {"$exists": False}},
                 {"state": None},
                 {"state": ""},
@@ -109,7 +134,7 @@ def case_match(
     days_map = {"30d": 30, "90d": 90, "6m": 180, "1y": 365, "2y": 730, "all": None}
     days = days_map.get(date_range, default_days)
     clauses = [state_filter(state)]
-    date_match = _date_range_filter(days)
+    date_match = _date_range_filter(days, state)
     if date_match:
         clauses.append(date_match)
     crime_match = crime_clause(crime)
@@ -119,53 +144,71 @@ def case_match(
 
 
 def _numeric_bonds(bonds):
-    """Filter to numeric bond values (handle string or int from MongoDB)."""
+    """Keep real amounts only. None, NaN, blanks and junk are missing, not $0."""
     out = []
     for b in bonds:
-        if b is None:
+        if b is None or isinstance(b, bool):
             continue
         try:
-            n = float(b) if not isinstance(b, (int, float)) else b
-            if n >= 0:
-                out.append(n)
+            n = float(b)
         except (TypeError, ValueError):
             continue
+        if n == n and n >= 0:  # n == n is False for NaN
+            out.append(n)
     return out
 
 
+def _median_or_none(values: list, minimum: int = 1):
+    return round(statistics.median(values), 2) if len(values) >= minimum else None
+
+
+def empty_summary(source: str, state: str = "MA") -> dict:
+    return {
+        "state": state,
+        "total_cases": 0,
+        "cases_with_bond": 0,
+        "median_bond": None,
+        "mean_bond": None,
+        "median_cash": None,
+        "most_common_charge": "",
+        "most_common_crime": "",
+        "data_through": None,
+        "source": source,
+    }
+
+
 def get_summary(date_range: str, state: str = "MA", crime: Optional[str] = None):
+    """Total cases, cases with a recorded bond, median and mean bond, median cash, most common charge.
+
+    Bond figures use only cases with a recorded bond; a missing bond is never counted as $0.
     """
-    Total cases, median bond, mean bond, most common crime.
-    date_range: "30d" | "90d" | "6m" | "1y" | "2y" | "all".
-    """
+    code = normalize_state(state)
     try:
-        match = case_match(date_range, state, default_days=30, crime=crime)
-        out = {"total_cases": 0, "median_bond": 0, "mean_bond": 0, "most_common_crime": ""}
-        out["total_cases"] = bail_collection.count_documents(match)
-        pipeline = [
+        coll = _require_collection()
+        match = case_match(date_range, code, default_days=None, crime=crime)
+        out = empty_summary("database", code)
+        out["data_through"] = latest_file_date(code)
+        out["total_cases"] = coll.count_documents(match)
+        money = lambda field: [
             {"$match": match},
-            {"$match": {"bond": {"$ne": None}}},
-            {"$addFields": {
-                "bondNum": {"$convert": {"input": "$bond", "to": "double", "onError": -1, "onNull": -1}},
-            }},
-            {"$match": {"bondNum": {"$gte": 0}}},
-            {"$group": {
-                "_id": None,
-                "median": {"$median": {"input": "$bondNum", "method": "approximate"}},
-                "mean": {"$avg": "$bondNum"},
-            }},
+            {"$addFields": {"v": {"$convert": {"input": f"${field}", "to": "double", "onError": -1, "onNull": -1}}}},
+            {"$match": {"v": {"$gte": 0}}},
+            {"$group": {"_id": None, "n": {"$sum": 1}, "values": {"$push": "$v"}, "mean": {"$avg": "$v"}}},
         ]
-        stats = next(bail_collection.aggregate(pipeline), None)
-        if stats:
-            if stats.get("median") is not None:
-                out["median_bond"] = round(float(stats["median"]), 2)
-            if stats.get("mean") is not None:
-                out["mean_bond"] = round(float(stats["mean"]), 2)
-        _add_most_common_crime(bail_collection, match, out)
+        bond = next(coll.aggregate(money("bond")), None)
+        if bond:
+            out["cases_with_bond"] = bond["n"]
+            out["median_bond"] = _median_or_none(bond["values"])
+            out["mean_bond"] = round(bond["mean"], 2)
+        cash = next(coll.aggregate(money("cash")), None)
+        if cash:
+            out["median_cash"] = _median_or_none(cash["values"])
+        _add_most_common_crime(coll, match, out)
+        out["most_common_charge"] = out["most_common_crime"]
         return out
-    except Exception as e:
+    except Exception:
         logger.exception("get_summary failed")
-        return {"total_cases": 0, "median_bond": 0, "mean_bond": 0, "most_common_crime": ""}
+        return empty_summary("database", code)
 
 
 def _add_most_common_crime(coll, match_filter, out: dict):
@@ -276,7 +319,9 @@ def get_distribution_by_category(date_range: str, state: str = "MA", crime: Opti
         by_category = {}
         for doc in bail_collection.aggregate(pipeline):
             crime_text = (doc.get("crime") or "").strip()
-            bond = doc.get("bondNum", 0)
+            bond = doc.get("bondNum")
+            if bond is None or bond != bond or bond < 0:
+                continue
             cat = categorize(crime_text)
             if cat not in by_category:
                 by_category[cat] = {"count": 0, "buckets": {k: 0 for k in bucket_keys}, "bonds": []}
@@ -291,7 +336,7 @@ def get_distribution_by_category(date_range: str, state: str = "MA", crime: Opti
             out.append({
                 "category": cat,
                 "count": data["count"],
-                "medianBail": int(round(statistics.median(bonds), 2)) if bonds else 0,
+                "medianBail": _median_or_none(bonds, MIN_CASES_FOR_MEDIAN),
                 "histogram": [{"range": bound_to_label[k], "count": data["buckets"].get(k, 0)} for k in bucket_keys],
             })
         return out
@@ -345,166 +390,23 @@ def _norm(s: str) -> str:
     return " ".join(str(s).strip().split())
 
 
+_ROW_FIELDS = {"judge": 1, "crime_committed": 1, "charge_description": 1, "bond": 1, "file_date": 1, "_id": 0}
+
+
+def load_rows(date_range: str = "all", state: str = "MA", crime: Optional[str] = None) -> list:
+    """Cases as normalized rows for the shared stats code (judge comparisons, patterns)."""
+    coll = _require_collection()
+    match = case_match(date_range, state, default_days=None, crime=crime)
+    return [normalize_row(d) for d in coll.find(match, _ROW_FIELDS)]
+
+
 def get_judge_stats(judge: str, date_range: str = "all", state: str = "MA", crime: Optional[str] = None):
-    """
-    For one judge: median bail by crime (your), court median by crime (court_avg),
-    and trend (your vs court median by month). Optional date_range: 30d, 90d, 6m, 1y, 2y, all.
-    """
+    """One judge's median bond per charge next to other judges and all cases, with case counts."""
     if not judge or not str(judge).strip():
         return {"bailComparison": [], "trendData": [], "judge": judge or ""}
-    judge = str(judge).strip()
-    judge_norm = _norm(judge)
-    date_match = case_match(date_range, state, default_days=None, crime=crime)
-    base_match = {"$and": [date_match, {"judge": {"$exists": True, "$nin": [None, ""]}, "bond": {"$exists": True}}]}
-    try:
-        # Normalize crime field (DB may use crime_committed or crime)
-        pipeline = [
-            {"$match": base_match},
-            {"$addFields": {"_crime": {"$ifNull": ["$crime_committed", {"$ifNull": ["$crime", ""]}]}}},
-            {"$match": {"_crime": {"$nin": [None, ""]}}},
-            {"$group": {
-                "_id": {"crime": "$_crime", "judge": "$judge"},
-                "bonds": {"$push": "$bond"},
-            }},
-        ]
-        cur = bail_collection.aggregate(pipeline)
-        # (crime, judge) -> list of bonds; compare using normalized judge name
-        by_crime_judge = {}
-        for r in cur:
-            c, j = r["_id"].get("crime"), r["_id"].get("judge")
-            if c is None and j is None:
-                continue
-            if c not in by_crime_judge:
-                by_crime_judge[c] = {}
-            by_crime_judge[c][j] = r["bonds"]
-
-        def med(bonds):
-            nums = _numeric_bonds(bonds) if bonds else []
-            return round(statistics.median(nums), 2) if nums else 0
-
-        crime_judge_median = {}
-        for crime, judges in by_crime_judge.items():
-            for j, bonds in judges.items():
-                crime_judge_median[(crime, j)] = med(bonds)
-
-        court_median_by_crime = {}
-        for crime, judges in by_crime_judge.items():
-            all_bonds = []
-            for bonds in judges.values():
-                all_bonds.extend(bonds)
-            court_median_by_crime[crime] = med(all_bonds)
-
-        your_bonds_by_cat: dict[str, list] = {}
-        court_bonds_by_cat: dict[str, list] = {}
-        peer_medians_by_cat: dict[str, list] = {}
-        for crime_name, judges in by_crime_judge.items():
-            category = categorize(crime_name)
-            for j, bonds in judges.items():
-                nums = _numeric_bonds(bonds)
-                if not nums:
-                    continue
-                court_bonds_by_cat.setdefault(category, []).extend(nums)
-                if _norm(j) == judge_norm:
-                    your_bonds_by_cat.setdefault(category, []).extend(nums)
-                else:
-                    peer_medians_by_cat.setdefault(category, []).append(med(nums))
-
-        bail_comparison = []
-        for category in CATEGORY_ORDER:
-            yours = your_bonds_by_cat.get(category) or []
-            if not yours:
-                continue
-            court_bonds = court_bonds_by_cat.get(category) or []
-            peers = peer_medians_by_cat.get(category) or []
-            bail_comparison.append({
-                "category": category,
-                "your": med(yours),
-                "peers": round(statistics.median(peers), 2) if peers else med(court_bonds),
-                "courtAvg": med(court_bonds),
-            })
-
-        # If no per-crime data (e.g. no crime_committed in DB), fall back to overall judge vs court median
-        if not bail_comparison and by_crime_judge:
-            all_bonds_judge = []
-            all_bonds_court = []
-            for judges in by_crime_judge.values():
-                for j, bonds in judges.items():
-                    all_bonds_court.extend(bonds)
-                    if _norm(j) == judge_norm:
-                        all_bonds_judge.extend(bonds)
-            if all_bonds_judge:
-                bail_comparison = [{
-                    "category": "All charges",
-                    "your": med(all_bonds_judge),
-                    "peers": med(all_bonds_court) if all_bonds_court else 0,
-                    "courtAvg": med(all_bonds_court) if all_bonds_court else 0,
-                }]
-        elif not bail_comparison:
-            # Still empty: try simple group by judge only (no crime)
-            try:
-                pipe_judge = [{"$match": {"$and": [state_filter(state), {"judge": {"$exists": True}}]}}, {"$group": {"_id": "$judge", "bonds": {"$push": "$bond"}}}]
-                for r in bail_collection.aggregate(pipe_judge):
-                    j = r.get("_id")
-                    if j and _norm(j) == judge_norm:
-                        bonds = _numeric_bonds(r.get("bonds") or [])
-                        pipe_court = [{"$match": {"$and": [state_filter(state), {"bond": {"$exists": True}}]}}, {"$group": {"_id": None, "bonds": {"$push": "$bond"}}}]
-                        court_doc = next(bail_collection.aggregate(pipe_court), None)
-                        court_bonds = _numeric_bonds(court_doc.get("bonds", []) or []) if court_doc else []
-                        bail_comparison = [{
-                            "category": "All charges",
-                            "your": round(statistics.median(bonds), 2) if bonds else 0,
-                            "peers": round(statistics.median(court_bonds), 2) if court_bonds else 0,
-                            "courtAvg": round(statistics.median(court_bonds), 2) if court_bonds else 0,
-                        }]
-                        break
-            except Exception:
-                pass
-
-        # Use exact judge string as stored in DB for trend (in case of spacing differences)
-        judge_db = next((j for (c, j) in crime_judge_median if _norm(j) == judge_norm), judge)
-        trend_match_judge = {"$and": [date_match, {"judge": judge_db, "file_date": {"$exists": True}}]}
-        pipeline_trend = [
-            {"$match": trend_match_judge},
-            {"$addFields": {"month": {"$substr": ["$file_date", 0, 7]}}},
-            {"$group": {"_id": "$month", "bonds": {"$push": "$bond"}}},
-            {"$sort": {"_id": 1}},
-            {"$limit": 24},
-        ]
-        your_trend = {}
-        for r in bail_collection.aggregate(pipeline_trend):
-            nums = _numeric_bonds(r.get("bonds") or [])
-            your_trend[r["_id"]] = round(statistics.median(nums), 2) if nums else 0
-
-        court_trend_match = {"$and": [date_match, {"file_date": {"$exists": True}}]}
-        pipeline_court = [
-            {"$match": court_trend_match},
-            {"$addFields": {"month": {"$substr": ["$file_date", 0, 7]}}},
-            {"$group": {"_id": "$month", "bonds": {"$push": "$bond"}}},
-            {"$sort": {"_id": 1}},
-        ]
-        court_trend = {}
-        for r in bail_collection.aggregate(pipeline_court):
-            nums = _numeric_bonds(r.get("bonds") or [])
-            court_trend[r["_id"]] = round(statistics.median(nums), 2) if nums else 0
-
-        months = sorted(set(your_trend) | set(court_trend))[-24:]
-        trend_data = [
-            {
-                "label": m[5:7] if len(m) >= 7 else m,
-                "your": your_trend.get(m, 0),
-                "peers": court_trend.get(m, 0),
-            }
-            for m in months
-        ]
-
-        return {
-            "bailComparison": bail_comparison,
-            "trendData": trend_data,
-            "judge": judge,
-        }
-    except Exception:
-        logger.exception("get_judge_stats failed")
-        return {"bailComparison": [], "trendData": [], "judge": judge}
+    out = judge_stats(load_rows(date_range, state, crime), judge)
+    out.update(state=normalize_state(state), source="database")
+    return out
 
 
 def _normalize_court(value: str) -> str:
@@ -547,12 +449,9 @@ def get_heatmap(date_range: str, state: str = "MA", crime: Optional[str] = None)
             bonds = _numeric_bonds(row.get("bonds") or [])
             if not bonds:
                 continue
-            counties.append({
-                "name": row.get("_id"),
-                "medianBail": int(round(statistics.median(bonds), 2)),
-            })
+            counties.append({"name": row.get("_id"), **_cell(bonds)})
         counties.sort(key=lambda item: item["name"] or "")
-        return {"state": code, "counties": counties, "massachusetts": [], "boston": []}
+        return {"state": code, "counties": counties, "massachusetts": [], "boston": [], **_meta(code)}
 
     pipeline = [{"$match": match}]
     pipeline.extend([
@@ -578,16 +477,24 @@ def get_heatmap(date_range: str, state: str = "MA", crime: Optional[str] = None)
         if boston in by_boston:
             by_boston[boston].extend(bonds)
 
-    def med(vals):
-        return int(round(statistics.median(vals), 2)) if vals else 0
-
-    massachusetts = [{"name": name, "medianBail": med(by_county[name])} for name in COUNTIES_ORDER]
+    massachusetts = [{"name": name, **_cell(by_county[name])} for name in COUNTIES_ORDER]
     return {
         "state": "MA",
         "massachusetts": massachusetts,
-        "boston": [{"name": name, "medianBail": med(by_boston[name])} for name in BOSTON_ORDER],
+        "boston": [{"name": name, **_cell(by_boston[name])} for name in BOSTON_ORDER],
         "counties": massachusetts,
+        **_meta("MA"),
     }
+
+
+def _cell(bonds: list) -> dict:
+    """Median only with enough cases; the count is always included."""
+    enough = len(bonds) >= MIN_CASES_FOR_MEDIAN
+    return {"medianBail": _median_or_none(bonds) if enough else None, "cases": len(bonds), "enoughData": enough}
+
+
+def _meta(code: str) -> dict:
+    return {"minCases": MIN_CASES_FOR_MEDIAN, "data_through": latest_file_date(code), "source": "database"}
 
 
 def _location_for_grid(doc: dict, state: str) -> str:
@@ -646,12 +553,8 @@ def get_grid(date_range: str, state: str = "MA", crime: Optional[str] = None) ->
         categories.add(category)
     cells = []
     for (location, category), bonds in buckets.items():
-        cells.append({
-            "location": location,
-            "category": category,
-            "medianBail": int(round(statistics.median(bonds), 2)),
-            "count": len(bonds),
-        })
+        cell = _cell(bonds)
+        cells.append({"location": location, "category": category, **cell, "count": cell["cases"]})
     ordered_locations = [name for name in COUNTIES_ORDER if name in locations] if code == "MA" else sorted(locations)
     if code == "MA":
         ordered_locations.extend(sorted(locations - set(ordered_locations)))
@@ -661,13 +564,14 @@ def get_grid(date_range: str, state: str = "MA", crime: Optional[str] = None) ->
         "locations": ordered_locations,
         "categories": ordered_categories,
         "cells": cells,
+        **_meta(code),
     }
 
 
 def get_state_summaries(date_range: str = "all") -> list[dict]:
     """Median bail and case counts for each loaded state."""
     out = []
-    for code in ("MA", "NY", "NJ", "PA"):
+    for code in ("MA", "NY", "PA"):
         summary = get_summary(date_range, code)
         out.append({
             "state": code,
@@ -677,67 +581,54 @@ def get_state_summaries(date_range: str = "all") -> list[dict]:
     return out
 
 
-def _record_id_value(raw_id) -> str:
-    return f"MA-{raw_id}"
+_LEGACY_MA = {"$or": [{"state": "MA"}, {"state": {"$exists": False}}, {"state": None}, {"state": ""}]}
 
 
-def parse_record_id(record_id: str):
-    text = str(record_id or "").strip()
-    if text.upper().startswith("MA-"):
-        text = text[3:]
-    try:
-        return int(text)
-    except (TypeError, ValueError):
-        return text
+def record_id_of(doc: dict) -> str:
+    """"MA-12650277", "NY-<case id>", ...; legacy Massachusetts rows have only a numeric id."""
+    return doc.get("record_id") or f"MA-{doc['id']}"
 
 
 def get_recent_record_ids(limit: int = 10) -> list[str]:
-    """Most recent case ids from Mongo, newest first."""
+    """Most recently certified records (any state), newest first. Uncertified records are not listed."""
     coll = _require_collection()
-    docs = coll.find(
-        {"$and": [state_filter("MA"), {"id": {"$exists": True}}]},
-        {"_id": 0, "id": 1, "record_id": 1},
-    ).sort([("file_date", -1), ("id", -1)]).limit(limit)
-    return [doc.get("record_id") or _record_id_value(doc["id"]) for doc in docs if doc.get("id") is not None]
+    docs = (
+        coll.find({"solana_status": "certified"}, {"_id": 0, "id": 1, "record_id": 1})
+        .sort([("solana_certified_at", -1)])
+        .limit(limit)
+    )
+    return [record_id_of(d) for d in docs if d.get("record_id") or d.get("id") is not None]
 
 
 def lookup_case(record_id: str) -> dict | None:
     coll = _require_collection()
-    parsed = parse_record_id(record_id)
-    query = {"$or": [{"id": parsed}, {"record_id": record_id}, {"record_id": f"MA-{parsed}"}]}
-    return coll.find_one(query, {"_id": 0, "id": 1, "solana_tx": 1, "solana_hash": 1, "file_date": 1, "record_id": 1})
+    projection = {"_id": 0, "id": 1, "record_id": 1, "solana_tx": 1, "solana_status": 1, "file_date": 1}
+    doc = coll.find_one({"record_id": record_id}, projection)
+    if doc or not str(record_id).startswith("MA-"):
+        return doc
+    try:
+        return coll.find_one({"$and": [_LEGACY_MA, {"id": int(str(record_id)[3:])}]}, projection)
+    except ValueError:
+        return None
 
 
 def get_audit_feed(limit: int = 10) -> list[dict]:
-    """Newest certified cases first; fill with recent cases if needed."""
+    """Newest certified records. Only real transactions are returned; never a hash in their place."""
     coll = _require_collection()
-    projection = {"_id": 0, "id": 1, "solana_tx": 1, "solana_hash": 1, "file_date": 1}
-    signed = list(
+    docs = (
         coll.find(
-            {"$and": [state_filter("MA"), {"id": {"$exists": True}, "solana_tx": {"$nin": [None, ""]}}]},
-            projection,
-        ).sort([("file_date", -1), ("id", -1)]).limit(limit)
+            {"solana_status": "certified", "solana_tx": {"$nin": [None, ""]}},
+            {"_id": 0, "id": 1, "record_id": 1, "solana_tx": 1, "solana_certified_at": 1, "solana_batch_id": 1},
+        )
+        .sort([("solana_certified_at", -1)])
+        .limit(limit)
     )
-    docs = signed
-    if len(docs) < limit:
-        seen = {doc.get("id") for doc in docs}
-        extra = coll.find(
-            {"$and": [state_filter("MA"), {"id": {"$exists": True}}]},
-            projection,
-        ).sort([("file_date", -1), ("id", -1)]).limit(limit * 3)
-        for doc in extra:
-            if doc.get("id") in seen:
-                continue
-            docs.append(doc)
-            seen.add(doc.get("id"))
-            if len(docs) >= limit:
-                break
-    out = []
-    for doc in docs[:limit]:
-        signature = (doc.get("solana_tx") or doc.get("solana_hash") or "").strip()
-        out.append({
-            "record_id": _record_id_value(doc["id"]),
-            "signature": signature,
-            "timestamp": doc.get("file_date") or "",
-        })
-    return out
+    return [
+        {
+            "record_id": record_id_of(d),
+            "transaction": d["solana_tx"],
+            "certified_at": d.get("solana_certified_at"),
+            "batch_id": d.get("solana_batch_id"),
+        }
+        for d in docs
+    ]

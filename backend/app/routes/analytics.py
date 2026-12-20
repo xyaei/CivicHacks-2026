@@ -1,6 +1,7 @@
-from fastapi import APIRouter, Query, HTTPException
+from fastapi import APIRouter, Depends, Query, HTTPException
 from pydantic import BaseModel
-from typing import Any
+
+from app.ratelimit import limit
 
 from app.services import bias, outliers
 from app.services.aggregations import (
@@ -16,6 +17,7 @@ from app.services.aggregations import (
     get_audit_feed,
     get_state_summaries,
     normalize_state,
+    empty_summary,
 )
 from app.services.crime_categories import CATEGORY_ORDER
 from app.services.csv_heatmap import (
@@ -26,9 +28,9 @@ from app.services.csv_heatmap import (
     get_judges_list_from_csv,
     get_judge_stats_from_csv,
     get_top_judge_from_csv,
-    get_recent_record_ids,
+    get_heatmap_grid_from_csv,
 )
-from app.services.ai_briefs import generate_outlier_brief
+from app.services.ai_briefs import generate_comparison_brief
 
 router = APIRouter(prefix="/analytics")
 
@@ -44,7 +46,7 @@ def _summary(date_range: str, state: str = "MA", crime: str | None = None):
         pass
     if state == "MA" and not crime:
         return get_summary_from_csv(date_range)
-    return {"total_cases": 0, "median_bond": 0, "mean_bond": 0, "most_common_crime": ""}
+    return empty_summary("unavailable", state)
 
 
 def _distribution(date_range: str, state: str = "MA", crime: str | None = None):
@@ -104,49 +106,54 @@ def _judge_stats(judge: str, date_range: str = "all", state: str = "MA", crime: 
 
 
 @router.get("/bias-summary")
-def bias_summary():
-    return bias.compute_bias_metrics()
+def bias_summary(state: str = Query("MA", description="MA | NY | PA")):
+    """Median bond per judge and charge, with the number of cases behind each."""
+    return bias.compute_bias_metrics(normalize_state(state))
 
 
 @router.get("/outliers")
-def judge_outliers():
-    return outliers.detect_judge_outliers()
+def judge_outliers(state: str = Query("MA", description="MA | NY | PA")):
+    """Judge and charge pairs far from other judges (10+ cases each side). Patterns, not findings of bias."""
+    return outliers.detect_judge_outliers(normalize_state(state))
 
 
-class JudgeRequest(BaseModel):
+def _brief(judge: str, charge: str, language: str, state: str = "MA"):
+    """AI brief for one judge and charge. Every number is computed here, never taken from the request."""
+    stats = _judge_stats(judge, "all", state)
+    row = next((r for r in stats.get("bailComparison", []) if r["category"] == charge), None)
+    if row is None:
+        raise HTTPException(status_code=404, detail="No cases found for this judge and charge.")
+    if not row.get("enoughData") or not row.get("peers"):
+        raise HTTPException(
+            status_code=422,
+            detail=f"Not enough cases for a fair comparison (needs {stats.get('minCases', 10)} for the judge and for other judges).",
+        )
+    try:
+        return generate_comparison_brief(stats["judge"], row, language)
+    except RuntimeError as e:
+        raise HTTPException(status_code=503, detail=str(e))
+
+
+class BriefRequest(BaseModel):
     judge: str
+    charge: str
+    language: str = "en"
+    state: str = "MA"
 
 
-@router.post("/ai_briefs")
-def ai_brief(req: JudgeRequest):
-    """
-    Given a judge name, return an AI-generated brief for one of their high-outlier cases.
-    """
-    outliers_list: list[dict[str, Any]] = outliers.detect_judge_outliers()  # type: ignore
-    judge_outliers = [o for o in outliers_list if o.get("judge") == req.judge]
-    if not judge_outliers:
-        raise HTTPException(status_code=404, detail="No outlier found for this judge.")
-    case = judge_outliers[0]
-    brief = generate_outlier_brief(
-        judge=case.get("judge", "Unknown"),
-        crime=case.get("crime_committed", "Unknown"),
-        judge_median=case.get("judge_median", 0),
-        court_median=case.get("court_median", 0)
-    )
-    return brief
+@router.post("/ai_briefs", dependencies=[Depends(limit())])
+def ai_brief(req: BriefRequest):
+    return _brief(req.judge, req.charge, req.language, normalize_state(req.state))
 
 
-@router.get("/outlier-brief")
+@router.get("/outlier-brief", dependencies=[Depends(limit())])
 def get_outlier_brief(
     judge: str,
-    crime: str,
-    judge_median: float,
-    court_median: float,
+    charge: str,
     language: str = Query("en", description="en, es, pt, zh"),
+    state: str = Query("MA", description="MA | NY | PA"),
 ):
-    return generate_outlier_brief(
-        judge, crime, judge_median, court_median, language=language
-    )
+    return _brief(judge, charge, language, normalize_state(state))
 
 
 @router.get("/categories")
@@ -157,7 +164,7 @@ def categories():
 @router.get("/summary")
 def summary(
     date_range: str = Query("30d", description="30d | 90d | 6m | 1y | 2y | all"),
-    state: str = Query("MA", description="MA | NY | NJ | PA"),
+    state: str = Query("MA", description="MA | NY | PA"),
     crime: str | None = Query(None, description="Crime category"),
 ):
     return _summary(date_range, state, crime)
@@ -166,7 +173,7 @@ def summary(
 @router.get("/distribution")
 def distribution(
     date_range: str = Query("30d", description="30d | 90d | 6m | 1y | 2y | all"),
-    state: str = Query("MA", description="MA | NY | NJ | PA"),
+    state: str = Query("MA", description="MA | NY | PA"),
     crime: str | None = Query(None, description="Crime category"),
 ):
     return _distribution(date_range, state, crime)
@@ -175,7 +182,7 @@ def distribution(
 @router.get("/distribution-by-category")
 def distribution_by_category(
     date_range: str = Query("30d", description="30d | 90d | 6m | 1y | 2y | all"),
-    state: str = Query("MA", description="MA | NY | NJ | PA"),
+    state: str = Query("MA", description="MA | NY | PA"),
     crime: str | None = Query(None, description="Crime category"),
 ):
     return _distribution_by_category(date_range, state, crime)
@@ -183,7 +190,7 @@ def distribution_by_category(
 
 @router.get("/judges")
 def judges(
-    state: str = Query("MA", description="MA | NY | NJ | PA"),
+    state: str = Query("MA", description="MA | NY | PA"),
     date_range: str = Query("all", description="30d | 90d | 6m | 1y | 2y | all"),
     crime: str | None = Query(None, description="Crime category"),
 ):
@@ -212,7 +219,7 @@ def _top_judge(state: str = "MA"):
 
 
 @router.get("/top-judge")
-def top_judge(state: str = Query("MA", description="MA | NY | NJ | PA")):
+def top_judge(state: str = Query("MA", description="MA | NY | PA")):
     return {"name": _top_judge(state)}
 
 
@@ -220,7 +227,7 @@ def top_judge(state: str = Query("MA", description="MA | NY | NJ | PA")):
 def judge_stats(
     judge: str = Query(..., description="Judge full name"),
     date_range: str = Query("all", description="30d | 90d | 6m | 1y | 2y | all"),
-    state: str = Query("MA", description="MA | NY | NJ | PA"),
+    state: str = Query("MA", description="MA | NY | PA"),
     crime: str | None = Query(None, description="Crime category"),
 ):
     return _judge_stats(judge, date_range, state, crime)
@@ -232,7 +239,7 @@ def _heatmap(date_range: str, state: str = "MA", crime: str | None = None):
     try:
         out = get_heatmap(date_range, state, crime)
         regions = (out.get("counties") or []) + (out.get("massachusetts") or []) + (out.get("boston") or [])
-        if any(r.get("medianBail", 0) > 0 for r in regions):
+        if any(r.get("cases", 0) > 0 for r in regions):
             return out
         if state != "MA":
             return out
@@ -246,7 +253,7 @@ def _heatmap(date_range: str, state: str = "MA", crime: str | None = None):
 @router.get("/heatmap")
 def heatmap(
     date_range: str = Query("all", description="30d | 90d | 6m | 1y | 2y | all"),
-    state: str = Query("MA", description="MA | NY | NJ | PA"),
+    state: str = Query("MA", description="MA | NY | PA"),
     crime: str | None = Query(None, description="Crime category"),
 ):
     return _heatmap(date_range, state, crime)
@@ -255,38 +262,53 @@ def heatmap(
 @router.get("/grid")
 def grid(
     date_range: str = Query("all", description="30d | 90d | 6m | 1y | 2y | all"),
-    state: str = Query("MA", description="MA | NY | NJ | PA"),
+    state: str = Query("MA", description="MA | NY | PA"),
     crime: str | None = Query(None, description="Crime category"),
 ):
+    code = normalize_state(state)
     try:
-        return get_grid(date_range, normalize_state(state), crime)
+        out = get_grid(date_range, code, crime)
+        if out.get("cells") or code != "MA":
+            return out
     except Exception:
-        return {"state": normalize_state(state), "locations": [], "categories": [], "cells": []}
+        pass
+    if code == "MA" and not crime:
+        csv = get_heatmap_grid_from_csv(date_range)
+        cells = [{**c, "count": c["cases"]} for c in csv["massachusetts"] if c["cases"]]
+        locations = list(dict.fromkeys(c["location"] for c in cells))
+        return {"state": "MA", "locations": locations, "categories": csv["categories"], "cells": cells,
+                "minCases": csv["minCases"], "source": "csv_snapshot"}
+    return {"state": code, "locations": [], "categories": [], "cells": []}
 
 
 @router.get("/recent-record-ids")
 def recent_record_ids(limit: int = Query(10, ge=1, le=20)):
-    """Last N record IDs (MA-{id}) for blockchain sidebar."""
+    """Most recently certified record IDs (any state), newest first. Empty if the database is down."""
     try:
-        ids = get_recent_record_ids_from_mongo(limit)
-        if ids:
-            return {"record_ids": ids}
+        return {"record_ids": get_recent_record_ids_from_mongo(limit), "source": "database"}
     except Exception:
-        pass
-    return {"record_ids": get_recent_record_ids(limit)}
+        return {"record_ids": [], "source": "unavailable"}
 
 
 @router.get("/audit-feed")
 def audit_feed(limit: int = Query(10, ge=1, le=20)):
-    """Recent cases plus stored Solana signatures, Mongo first."""
+    """Newest certified records with their real Solana transactions. Never padded with uncertified ones."""
     try:
         records = get_audit_feed(limit)
-        if records:
-            return {"records": records, "record_ids": [r["record_id"] for r in records]}
+        return {"records": records, "record_ids": [r["record_id"] for r in records], "source": "database"}
     except Exception:
-        pass
-    ids = get_recent_record_ids(limit)
-    return {
-        "record_ids": ids,
-        "records": [{"record_id": record_id, "signature": "", "timestamp": ""} for record_id in ids],
-    }
+        return {"records": [], "record_ids": [], "source": "unavailable"}
+
+
+@router.get("/data-status")
+def data_status():
+    """When the data was last collected, for a "last updated" line on the site."""
+    try:
+        from app.db import db
+
+        run = db["ingest_runs"].find_one({"status": "ok"}, {"_id": 0, "errors": 0}, sort=[("finished_at", -1)])
+        if not run:
+            return {"last_ingest": None, "source": "database"}
+        return {"last_ingest": run["finished_at"], "ingest_source": run["source"], "totals": run["totals"], "source": "database"}
+    except Exception:
+        return {"last_ingest": None, "source": "unavailable"}

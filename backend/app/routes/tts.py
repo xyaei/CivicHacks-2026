@@ -1,24 +1,27 @@
 import os
-from pathlib import Path
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import Response
 from pydantic import BaseModel
 import httpx
+from pathlib import Path
+
 from dotenv import load_dotenv
+
+from app.ratelimit import limit
 
 load_dotenv(Path(__file__).resolve().parents[2] / ".env")
 
 router = APIRouter(prefix="/tts", tags=["tts"])
 
 ELEVENLABS_API_KEY = os.getenv("ELEVENLABS_API_KEY")
-VOICE_ID = "21m00Tcm4TlvDq8ikWAM"  # Rachel (default)
+VOICE_ID = os.getenv("ELEVENLABS_VOICE_ID", "21m00Tcm4TlvDq8ikWAM")
 
 
 class TTSRequest(BaseModel):
     text: str
 
 
-@router.post("", response_class=Response)
+@router.post("", response_class=Response, dependencies=[Depends(limit())])
 async def text_to_speech(req: TTSRequest):
     """Convert text to speech via ElevenLabs; returns MP3 audio."""
     if not ELEVENLABS_API_KEY:

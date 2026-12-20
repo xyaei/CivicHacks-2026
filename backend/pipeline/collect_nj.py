@@ -1,6 +1,13 @@
 #!/usr/bin/env python3
 """Collect New Jersey public court records from free official sample reports.
 
+TURNED OFF. The files below are the Judiciary's *sample* reports: format examples for people
+buying its data products, not a dataset. Most are civil, tax and judgment reports, not bail
+decisions. Loading them would put example rows on the dashboard as if they were real cases.
+For real New Jersey data, use the Judiciary's data reports for sale
+(https://www.njcourts.gov/courts/superior-court-clerks-office/data-reps-sale) or a records request.
+
+
 Live criminal and judgment search portals require registration, and the
 Judiciary prohibits bots and screen-scraping. This collector only downloads
 the free sample PDFs posted on njcourts.gov and extracts de-identified rows.
@@ -17,7 +24,7 @@ from pathlib import Path
 import pymupdf
 
 BASE = "https://www.njcourts.gov"
-UA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+UA = "BailLensBot/0.1 (civic research)"  # identify honestly; never pose as a browser
 ROOT = Path(__file__).resolve().parent
 RAW_DIR = ROOT / "raw" / "nj"
 OUT_DIR = ROOT / "out"
@@ -530,6 +537,10 @@ def probe_access() -> list[dict]:
 
 
 def main() -> None:
+    raise SystemExit(
+        "collect_nj.py is turned off: it only reaches the Judiciary's sample report PDFs, which are\n"
+        "format examples rather than real case data. See the note at the top of this file."
+    )
     RAW_DIR.mkdir(parents=True, exist_ok=True)
     OUT_DIR.mkdir(parents=True, exist_ok=True)
     downloads = []

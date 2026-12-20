@@ -1,37 +1,33 @@
-import pandas as pd
-from app.db import bail_collection
+"""Judge and charge pairs whose bail is far from other judges' bail for the same charge.
 
-def detect_judge_outliers():
-    """
-    Detect judges whose bond amounts are high outliers.
-    A judge is flagged if their median bond for a crime
-    is 1.5x higher than the court median for that crime.
-    """
-    data = list(bail_collection.find({"$or": [{"state": "MA"}, {"state": {"$exists": False}}, {"state": None}, {"state": ""}]}, {"_id": 0}))
+These are patterns worth a closer look, not proof of bias. See services/stats.py for the rules.
+"""
+import logging
 
-    if not data:
-        return {"message": "No data found in the database."}
+from app.services.stats import find_patterns
 
-    df = pd.DataFrame(data)
+logger = logging.getLogger(__name__)
 
-    # We'll group by crime type to get the court median
-    grouped = df.groupby("crime_committed")
-    outliers = []
 
-    for crime, group in grouped:
-        court_median = group["bond"].median()
-        judge_groups = group.groupby("judge")
+def detect_judge_outliers(state: str = "MA"):
+    try:
+        from app.services.aggregations import load_rows
 
-        for judge, jgroup in judge_groups:
-            judge_median = jgroup["bond"].median()
+        rows = load_rows("all", state)
+        if rows:
+            return find_patterns(rows)
+    except Exception:
+        logger.exception("pattern detection on MongoDB failed")
+    if state != "MA":
+        return []
+    from app.services.csv_heatmap import load_rows_from_csv
 
-            if judge_median > 1.5 * court_median:
-                outliers.append({
-                    "judge": judge,
-                    "crime_committed": crime,
-                    "judge_median": judge_median,
-                    "court_median": court_median,
-                    "status": "High Outlier"
-                })
+    return find_patterns(load_rows_from_csv("all"))
 
-    return outliers
+
+def find_pattern(judge: str, charge: str, state: str = "MA"):
+    """The flagged pattern for this judge and charge, or None if there is none."""
+    for p in detect_judge_outliers(state):
+        if p["judge"] == judge and p["charge"] == charge:
+            return p
+    return None
