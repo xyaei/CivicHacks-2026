@@ -1,0 +1,9 @@
+[
+  {"id": 12650277, "case_number": "2511CR000048", "bond": 25000.0, "cash": 2500, "date": "01/06/2025", "file_date": "2025-01-06", "judge": "DeCapua, Pacifico M", "crime_committed": "A&B c265 §13M(a)", "court_division": "Lowell District Court", "case_status": "Closed"},
+  {"id": 12650277.0, "case_number": " 2511CR000048 ", "bond": "25,000", "cash": "$2,500.00", "date": "1/6/2025", "file_date": "2025-01-06T00:00:00Z", "judge": "DeCapua,\u00a0 Pacifico   M", "crime_committed": "A&B c265 §13M(a)", "court_division": "Lowell District Court\n", "case_status": "Closed"},
+  {"id": "13911997", "bond": null, "cash": "", "judge": "", "crime_committed": null},
+  {"id": 1, "bond": "0x10", "cash": "N/A", "case_status": true},
+  {"id": 2, "bond": 0, "cash": 0.005, "charge_description": "Charge wins", "crime_committed": "ignored"},
+  {"id": 3, "bond": 1234.565, "cash": -2.5, "judge": "Ü\u2028Name\ufeff"},
+  {"bond": 10}
+]

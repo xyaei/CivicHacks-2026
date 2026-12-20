@@ -1,6 +1,10 @@
 {
   "license": "ISC",
   "scripts": {
+    "start": "node server.js",
+    "sync": "node syncToSolana.js",
+    "check": "node checkSync.js",
+    "test:unit": "node --test test/*.test.js",
     "lint:fix": "prettier */*.js \"*/**/*{.js,.ts}\" -w",
     "lint": "prettier */*.js \"*/**/*{.js,.ts}\" --check"
   },

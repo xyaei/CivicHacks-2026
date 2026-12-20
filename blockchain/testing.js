@@ -1,12 +1,20 @@
-const { connectMongo, mongoose } = require("./mongo");
+// Prints one record from the cases collection, with the defendant's name hidden.
+const { connectDb, disconnectDb } = require("./lib/db");
+const { canonicalJson, hashRecord } = require("./lib/recordHash");
 
-connectMongo()
-  .then(() => console.log("MongoDB connected"))
-  .catch(err => console.log("MongoDB error:", err));
+async function main() {
+  const { cases } = await connectDb();
+  const sample = await cases.findOne();
+  if (!sample) return console.log("no records found");
+  if (sample.defendant_name) sample.defendant_name = "[hidden]";
+  console.log(JSON.stringify(sample, null, 2));
+  console.log(`canonical: ${canonicalJson(sample)}`);
+  console.log(`hash v1: ${hashRecord(sample)}`);
+}
 
-setTimeout(async () => {
-  const db = mongoose.connection.db;
-  const sample = await db.collection("cases").findOne();
-  console.log("Sample record:", JSON.stringify(sample, null, 2));
-  mongoose.disconnect();
-}, 2000);
+main()
+  .catch((err) => {
+    console.error(err.message);
+    process.exitCode = 1;
+  })
+  .finally(disconnectDb);

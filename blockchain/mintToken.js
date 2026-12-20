@@ -1,12 +1,12 @@
-const anchor = require("@coral-xyz/anchor");
 const fs = require("fs");
+const { config } = require("./lib/config");
 const { createUmi } = require("@metaplex-foundation/umi-bundle-defaults");
 const { mplTokenMetadata, createNft, fetchDigitalAsset } = require("@metaplex-foundation/mpl-token-metadata");
 const { keypairIdentity, generateSigner, percentAmount, publicKey } = require("@metaplex-foundation/umi");
 
 // Load wallet
-const secret = JSON.parse(fs.readFileSync("/Users/v/.config/solana/id.json"));
-const umi = createUmi("https://api.devnet.solana.com").use(mplTokenMetadata());
+const secret = JSON.parse(fs.readFileSync(config.keypairPath, "utf8"));
+const umi = createUmi(config.rpcUrl).use(mplTokenMetadata());
 
 const keypair = umi.eddsa.createKeypairFromSecretKey(Buffer.from(secret));
 umi.use(keypairIdentity(keypair));
@@ -20,31 +20,28 @@ const CREDENTIAL_TYPES = {
 };
 
 async function mintCredentialToken(recipientAddress, credentialType) {
+  if (!CREDENTIAL_TYPES[credentialType]) throw new Error(`unknown credential_type ${credentialType}`);
   try {
-    console.log(`Minting ${credentialType} credential for ${recipientAddress}...`);
-
     const mint = generateSigner(umi);
 
     await createNft(umi, {
       mint,
-      name: CREDENTIAL_TYPES[credentialType] || credentialType,
+      name: CREDENTIAL_TYPES[credentialType],
       symbol: "BAIL",
       uri: "https://baillens.org/credentials/metadata.json",
       sellerFeeBasisPoints: percentAmount(0),
-      isMutable: false, // soulbound — cannot be changed
+      isMutable: false, // metadata cannot change (this alone does not make it soulbound)
       tokenOwner: publicKey(recipientAddress),
     }).sendAndConfirm(umi);
 
-    console.log("Credential minted successfully");
-    console.log("Mint address:", mint.publicKey);
-    console.log(`Explorer: https://explorer.solana.com/address/${mint.publicKey}?cluster=devnet`);
+    console.log(`credential minted: ${mint.publicKey}`);
 
     return {
       success: true,
       mint_address: mint.publicKey,
       credential_type: CREDENTIAL_TYPES[credentialType],
       recipient: recipientAddress,
-      explorer: `https://explorer.solana.com/address/${mint.publicKey}?cluster=devnet`,
+      explorer: `https://explorer.solana.com/address/${mint.publicKey}?cluster=${config.cluster}`,
     };
 
   } catch (err) {

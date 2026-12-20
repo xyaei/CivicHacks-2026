@@ -1,551 +1,131 @@
+// BailLens audit server.
+// Public routes only read. Anything that writes to the chain needs the x-api-key header.
+// The bail fund, NFT and extra logging routes are off unless ENABLE_EXPERIMENTAL_ROUTES=true.
 const express = require("express");
-const anchor = require("@coral-xyz/anchor");
-const crypto = require("crypto");
-const fs = require("fs");
-const path = require("path");
-const { mintCredentialToken } = require("./mintToken");
-const { mongoose, connectMongo } = require("./mongo");
+const { config, explorerTx } = require("./lib/config");
+const { createChain } = require("./lib/chain");
+const { connectDb } = require("./lib/db");
+const { syncRecord, STATUS } = require("./lib/sync");
+const { verifyRecord, findCase, isValidRecordId } = require("./lib/verify");
+const { startWatcher } = require("./lib/watcher");
+const { requireApiKey, requireExperimental } = require("./lib/auth");
+const experimental = require("./lib/experimentalRoutes");
 
-// Connect to MongoDB
-connectMongo()
-  .then(() => console.log("MongoDB connected"))
-  .catch(err => console.log("MongoDB error:", err));
-
-// Bail record schema
-const bailRecordSchema = new mongoose.Schema({
-  record_id: String,
-  defendant: String,
-  charge: String,
-  bail_amount: Number,
-  judge_id: String,
-  court_division: String,
-  zip_code: String,
-  date: Date,
-  outcome: String,
-  solana_hash: String,
-  solana_tx: String,
-}, { timestamps: true });
-
-const BailRecord = mongoose.model("BailRecord", bailRecordSchema);
+const chain = createChain();
+let dbHandles = null; // stays null if MONGODB_URI is not set or the database is unreachable
+let watcher = null;
 
 const app = express();
-app.use(express.json());
-
-// Load wallet and program
-const keypair = anchor.web3.Keypair.fromSecretKey(
-  Buffer.from(JSON.parse(fs.readFileSync("/Users/v/.config/solana/id.json")))
-);
-const connection = new anchor.web3.Connection("https://api.devnet.solana.com", "confirmed");
-const wallet = new anchor.Wallet(keypair);
-const provider = new anchor.AnchorProvider(connection, wallet, {});
-anchor.setProvider(provider);
-
-const idl = JSON.parse(fs.readFileSync("./target/idl/baillens.json"));
-const programId = new anchor.web3.PublicKey("4Z9AdLt4YWKDV9JUrgD6hz2aZxwbFjJnrH9cd6jfcYoL");
-const program = new anchor.Program(idl, provider);
-
-// POST /log-record
-// Body: { record_id, data }
-app.post("/log-record", async (req, res) => {
-  try {
-    const { record_id, data } = req.body;
-
-    if (!record_id || !data) {
-      return res.status(400).json({ error: "record_id and data are required" });
-    }
-
-    // Hash the data
-    const recordHash = crypto
-      .createHash("sha256")
-      .update(JSON.stringify(data))
-      .digest("hex");
-
-    // Find PDA
-    const [auditEntryPda] = anchor.web3.PublicKey.findProgramAddressSync(
-      [Buffer.from("audit"), Buffer.from(record_id)],
-      programId
-    );
-
-    // Send to Solana
-    const tx = await program.methods
-      .logRecord(record_id, recordHash)
-      .accounts({
-        auditEntry: auditEntryPda,
-        authority: wallet.publicKey,
-        systemProgram: anchor.web3.SystemProgram.programId,
-      })
-      .rpc();
-
-    // Save to MongoDB with Solana proof
-    const record = new BailRecord({
-      record_id,
-      ...data,
-      solana_hash: recordHash,
-      solana_tx: tx,
-    });
-    await record.save();
-
-    res.json({
-      success: true,
-      record_id,
-      hash: recordHash,
-      transaction: tx,
-      explorer: `https://explorer.solana.com/tx/${tx}?cluster=devnet`,
-      mongodb: "saved"
-    });
-
-  } catch (err) {
-    console.error(err);
-    res.status(500).json({ error: err.message });
-  }
-});
-
-// GET /verify/:record_id
-app.get("/verify/:record_id", async (req, res) => {
-  try {
-    const { record_id } = req.params;
-
-    const [auditEntryPda] = anchor.web3.PublicKey.findProgramAddressSync(
-      [Buffer.from("audit"), Buffer.from(record_id)],
-      programId
-    );
-
-    const account = await program.account.auditEntry.fetch(auditEntryPda);
-
-    res.json({
-      record_id: account.recordId,
-      hash: account.recordHash,
-      timestamp: account.timestamp.toString(),
-      authority: account.authority.toString(),
-    });
-
-  } catch (err) {
-    res.status(404).json({ error: "Record not found on chain" });
-  }
-});
-
-// GET /tx/:record_id — get real Solana transaction ID from MongoDB
-app.get("/tx/:record_id", async (req, res) => {
-  try {
-    const record = await mongoose.connection.db
-      .collection("cases")
-      .findOne({ record_id: req.params.record_id });
-
-    if (!record || !record.solana_tx) {
-      return res.status(404).json({ error: "Transaction not found" });
-    }
-
-    res.json({
-      record_id: req.params.record_id,
-      transaction: record.solana_tx,
-      explorer: `https://explorer.solana.com/tx/${record.solana_tx}?cluster=devnet`
-    });
-  } catch (err) {
-    res.status(500).json({ error: err.message });
-  }
-});
-
-// POST /init-fund — run this once to create the fund
-app.post("/init-fund", async (req, res) => {
-  try {
-    const [fundPda] = anchor.web3.PublicKey.findProgramAddressSync(
-      [Buffer.from("bail_fund")],
-      programId
-    );
-
-    const tx = await program.methods
-      .initializeFund()
-      .accounts({
-        fund: fundPda,
-        authority: wallet.publicKey,
-        systemProgram: anchor.web3.SystemProgram.programId,
-      })
-      .rpc();
-
-    res.json({ success: true, fund_address: fundPda.toString(), transaction: tx });
-  } catch (err) {
-    res.status(500).json({ error: err.message });
-  }
-});
-
-// GET /fund-status — check fund balance and stats
-app.get("/fund-status", async (req, res) => {
-  try {
-    const [fundPda] = anchor.web3.PublicKey.findProgramAddressSync(
-      [Buffer.from("bail_fund")],
-      programId
-    );
-
-    const account = await program.account.bailFund.fetch(fundPda);
-    const balance = await connection.getBalance(fundPda);
-
-    res.json({
-      fund_address: fundPda.toString(),
-      balance_sol: balance / anchor.web3.LAMPORTS_PER_SOL,
-      total_contributed: account.totalContributed.toString(),
-      total_disbursed: account.totalDisbursed.toString(),
-      cases_funded: account.caseCount.toString(),
-    });
-  } catch (err) {
-    res.status(500).json({ error: err.message });
-  }
-});
-
-// POST /disburse — send funds for a specific case
-app.post("/disburse", async (req, res) => {
-  try {
-    const { case_id, recipient_address, amount_sol } = req.body;
-
-    const [fundPda] = anchor.web3.PublicKey.findProgramAddressSync(
-      [Buffer.from("bail_fund")],
-      programId
-    );
-
-    const recipient = new anchor.web3.PublicKey(recipient_address);
-    const amount = amount_sol * anchor.web3.LAMPORTS_PER_SOL;
-
-    const tx = await program.methods
-      .disburse(case_id, new anchor.BN(amount))
-      .accounts({
-        fund: fundPda,
-        authority: wallet.publicKey,
-        recipient: recipient,
-        systemProgram: anchor.web3.SystemProgram.programId,
-      })
-      .rpc();
-
-    res.json({
-      success: true,
-      case_id,
-      amount_sol,
-      recipient: recipient_address,
-      transaction: tx,
-      explorer: `https://explorer.solana.com/tx/${tx}?cluster=devnet`,
-    });
-  } catch (err) {
-    res.status(500).json({ error: err.message });
-  }
-});
-
-// POST /mint-credential
-// Body: { recipient_address, credential_type }
-// credential_type options: COMMUNITY_WATCH, RIGHTS_TRAINING, DEFENDER_CERTIFIED, JUDGE_TRANSPARENCY
-app.post("/mint-credential", async (req, res) => {
-  try {
-    const { recipient_address, credential_type } = req.body;
-
-    if (!recipient_address || !credential_type) {
-      return res.status(400).json({ error: "recipient_address and credential_type are required" });
-    }
-
-    const result = await mintCredentialToken(recipient_address, credential_type);
-    res.json(result);
-
-  } catch (err) {
-    res.status(500).json({ error: err.message });
-  }
-});
-
-// POST /log-case-event — log a defendant case timeline event
-app.post("/log-case-event", async (req, res) => {
-  try {
-    const { case_id, event_type, description } = req.body;
-
-    if (!case_id || !event_type || !description) {
-      return res.status(400).json({ error: "case_id, event_type, and description are required" });
-    }
-
-    const [caseEventPda] = anchor.web3.PublicKey.findProgramAddressSync(
-      [Buffer.from("case_event"), Buffer.from(case_id), Buffer.from(event_type)],
-      programId
-    );
-
-    const tx = await program.methods
-      .logCaseEvent(case_id, event_type, description)
-      .accounts({
-        caseEvent: caseEventPda,
-        authority: wallet.publicKey,
-        systemProgram: anchor.web3.SystemProgram.programId,
-      })
-      .rpc();
-
-    res.json({
-      success: true,
-      case_id,
-      event_type,
-      description,
-      transaction: tx,
-      explorer: `https://explorer.solana.com/tx/${tx}?cluster=devnet`,
-    });
-  } catch (err) {
-    res.status(500).json({ error: err.message });
-  }
-});
-
-// POST /log-bail-outcome — log what happened after bail was set
-app.post("/log-bail-outcome", async (req, res) => {
-  try {
-    const { case_id, appeared_in_court, bail_modified, days_detained } = req.body;
-
-    if (!case_id) {
-      return res.status(400).json({ error: "case_id is required" });
-    }
-
-    const [bailOutcomePda] = anchor.web3.PublicKey.findProgramAddressSync(
-      [Buffer.from("bail_outcome"), Buffer.from(case_id)],
-      programId
-    );
-
-    const tx = await program.methods
-      .logBailOutcome(case_id, appeared_in_court, bail_modified, days_detained)
-      .accounts({
-        bailOutcome: bailOutcomePda,
-        authority: wallet.publicKey,
-        systemProgram: anchor.web3.SystemProgram.programId,
-      })
-      .rpc();
-
-    res.json({
-      success: true,
-      case_id,
-      appeared_in_court,
-      bail_modified,
-      days_detained,
-      transaction: tx,
-      explorer: `https://explorer.solana.com/tx/${tx}?cluster=devnet`,
-    });
-  } catch (err) {
-    res.status(500).json({ error: err.message });
-  }
-});
-
-// POST /log-defender-caseload — log public defender workload anonymously
-app.post("/log-defender-caseload", async (req, res) => {
-  try {
-    const { defender_id, case_count, district } = req.body;
-
-    if (!defender_id || !case_count || !district) {
-      return res.status(400).json({ error: "defender_id, case_count, and district are required" });
-    }
-
-    const [caseloadPda] = anchor.web3.PublicKey.findProgramAddressSync(
-      [Buffer.from("caseload"), Buffer.from(defender_id)],
-      programId
-    );
-
-    const tx = await program.methods
-      .logDefenderCaseload(defender_id, case_count, district)
-      .accounts({
-        caseloadEntry: caseloadPda,
-        authority: wallet.publicKey,
-        systemProgram: anchor.web3.SystemProgram.programId,
-      })
-      .rpc();
-
-    res.json({
-      success: true,
-      defender_id,
-      case_count,
-      district,
-      transaction: tx,
-      explorer: `https://explorer.solana.com/tx/${tx}?cluster=devnet`,
-    });
-  } catch (err) {
-    res.status(500).json({ error: err.message });
-  }
-});
-
-// POST /log-misconduct-report — log a community misconduct report submission
-app.post("/log-misconduct-report", async (req, res) => {
-  try {
-    const { report_id, data, district } = req.body;
-
-    if (!report_id || !data || !district) {
-      return res.status(400).json({ error: "report_id, data, and district are required" });
-    }
-
-    const reportHash = crypto
-      .createHash("sha256")
-      .update(JSON.stringify(data))
-      .digest("hex");
-
-    const [misconductPda] = anchor.web3.PublicKey.findProgramAddressSync(
-      [Buffer.from("misconduct"), Buffer.from(report_id)],
-      programId
-    );
-
-    const tx = await program.methods
-      .logMisconductReport(report_id, reportHash, district)
-      .accounts({
-        misconductReport: misconductPda,
-        authority: wallet.publicKey,
-        systemProgram: anchor.web3.SystemProgram.programId,
-      })
-      .rpc();
-
-    res.json({
-      success: true,
-      report_id,
-      hash: reportHash,
-      district,
-      transaction: tx,
-      explorer: `https://explorer.solana.com/tx/${tx}?cluster=devnet`,
-    });
-  } catch (err) {
-    res.status(500).json({ error: err.message });
-  }
-});
-
-// POST /load-csv — load real bail records and save to MongoDB + Solana
-app.post("/load-csv", async (req, res) => {
-  try {
-    const { records } = req.body;
-    const results = [];
-
-    for (const record of records) {
-      const record_id = `MA-${record.id}`;
-
-      // Clean bail amount
-      const bailRaw = record.bail_amount || "";
-      const bailMatch = bailRaw.match(/\$([\d,]+\.?\d*)/);
-      const bail_amount = bailMatch ? parseFloat(bailMatch[1].replace(/,/g, "")) : 0;
-
-      const data = {
-        defendant: "anonymous",
-        case_number: record.case_number,
-        charge: record.crime_committed,
-        bail_amount,
-        judge_id: record.judge,
-        court: record.court_division,
-        case_status: record.case_status,
-        date: record.date,
-        defense_lawyer: record.defense_lawyer,
-      };
-
-      const recordHash = crypto
-        .createHash("sha256")
-        .update(JSON.stringify(data))
-        .digest("hex");
-
-      try {
-        // Log to Solana
-        const [auditEntryPda] = anchor.web3.PublicKey.findProgramAddressSync(
-          [Buffer.from("audit"), Buffer.from(record_id)],
-          programId
-        );
-
-        const tx = await program.methods
-          .logRecord(record_id, recordHash)
-          .accounts({
-            auditEntry: auditEntryPda,
-            authority: wallet.publicKey,
-            systemProgram: anchor.web3.SystemProgram.programId,
-          })
-          .rpc();
-
-        // Save to MongoDB with Solana proof
-        const bailRecord = new BailRecord({
-          record_id,
-          ...data,
-          solana_hash: recordHash,
-          solana_tx: tx,
-        });
-        await bailRecord.save();
-
-        results.push({
-          record_id,
-          hash: recordHash,
-          bail_amount,
-          solana_tx: tx,
-          explorer: `https://explorer.solana.com/tx/${tx}?cluster=devnet`,
-          status: "saved to MongoDB + Solana"
-        });
-
-      } catch (err) {
-        results.push({
-          record_id,
-          hash: recordHash,
-          bail_amount,
-          status: "failed: " + err.message
-        });
-      }
-    }
-
-    res.json({
-      success: true,
-      total_loaded: results.length,
-      records: results
-    });
-
-  } catch (err) {
-    res.status(500).json({ error: err.message });
-  }
-});
-
-// Auto-sync new MongoDB records to Solana
-async function watchAndSync() {
-  await new Promise(resolve => setTimeout(resolve, 3000));
-  
-  const db = mongoose.connection.db;
-  const changeStream = db.collection("cases").watch();
-
-  console.log("Watching MongoDB for new records...");
-
-  changeStream.on("change", async (change) => {
-    if (change.operationType === "insert") {
-      const record = change.fullDocument;
-      const record_id = `MA-${record.id}`;
-
-      try {
-        const data = {
-          case_number: record.case_number,
-          charge: record.crime_committed,
-          bond: record.bond,
-          cash: record.cash,
-          judge: record.judge,
-          court: record.court_division,
-          date: record.date,
-          status: record.case_status,
-        };
-
-        const recordHash = crypto
-          .createHash("sha256")
-          .update(JSON.stringify(data))
-          .digest("hex");
-
-        const [auditEntryPda] = anchor.web3.PublicKey.findProgramAddressSync(
-          [Buffer.from("audit"), Buffer.from(record_id)],
-          programId
-        );
-
-        const tx = await program.methods
-          .logRecord(record_id, recordHash)
-          .accounts({
-            auditEntry: auditEntryPda,
-            authority: wallet.publicKey,
-            systemProgram: anchor.web3.SystemProgram.programId,
-          })
-          .rpc();
-
-        await db.collection("cases").updateOne(
-          { id: record.id },
-          { $set: { solana_hash: recordHash, solana_tx: tx } }
-        );
-
-        console.log(`Auto-synced ${record_id} to Solana → ${tx}`);
-
-      } catch (err) {
-        console.log(`Auto-sync failed for ${record_id}: ${err.message}`);
-      }
-    }
+app.use(express.json({ limit: "100kb" }));
+
+const route = (fn) => (req, res) =>
+  fn(req, res).catch((err) => {
+    console.error(err.message);
+    const rpcDown = /fetch failed|ECONNREFUSED|ENOTFOUND|ETIMEDOUT|429/i.test(err.message);
+    res.status(rpcDown ? 502 : 500).json({ error: rpcDown ? "could not reach Solana RPC" : "internal error" });
   });
+
+function needDb(res) {
+  if (dbHandles) return true;
+  res.status(503).json({ error: "database is not connected" });
+  return false;
 }
 
-// Start watcher after mongoose connects
-mongoose.connection.once("open", () => {
-  watchAndSync();
+app.get("/health", (req, res) => {
+  res.json({ ok: true, database: Boolean(dbHandles), wallet: chain.walletKey, cluster: config.cluster, mode: config.syncMode });
 });
 
-app.listen(3000, () => {
-  console.log("BailLens audit server running on port 3000");
-});
+// GET /verify/MA-12650277 (or NY-..., PA-...)
+//   -> { status: verified | mismatch | pending | untrusted | not_found | onchain_only, mode, ... }
+app.get(
+  "/verify/:record_id",
+  route(async (req, res) => {
+    const result = await verifyRecord(req.params.record_id, { chain, cases: dbHandles && dbHandles.cases });
+    res.status(result.status === "invalid_id" ? 400 : 200).json(result);
+  })
+);
+
+// GET /tx/MA-12650277 -> the transaction that certified the record (or its batch)
+app.get(
+  "/tx/:record_id",
+  route(async (req, res) => {
+    const recordId = req.params.record_id;
+    if (!isValidRecordId(recordId)) return res.status(400).json({ error: "record id must look like MA-12345 or NY-..." });
+    const doc = dbHandles ? await findCase(dbHandles.cases, recordId) : null;
+    let tx = doc && doc.solana_tx;
+    if (!tx && !(doc && doc.solana_mode === "merkle")) {
+      try {
+        if (await chain.fetchEntry(recordId)) tx = await chain.findCreationTx(recordId);
+      } catch (_) {}
+    }
+    if (!tx) return res.status(404).json({ error: "no transaction found for this record" });
+    res.json({ record_id: recordId, transaction: tx, explorer: explorerTx(tx), batch_id: doc && doc.solana_batch_id });
+  })
+);
+
+// GET /batch/B20261220T2104-3fa9c1 -> a Merkle batch: its root, size and transaction
+app.get(
+  "/batch/:batch_id",
+  route(async (req, res) => {
+    if (!needDb(res)) return;
+    const batch = await dbHandles.batches.findOne({ _id: req.params.batch_id }, { projection: { records: 0, proofs: 0 } });
+    if (!batch) return res.status(404).json({ error: "batch not found" });
+    res.json({ ...batch, batch_id: batch._id, explorer: batch.tx ? explorerTx(batch.tx) : undefined });
+  })
+);
+
+// POST /log-record { record_id: "MA-12650277" }
+// Certifies a record that is already in the database. The hash is always computed here
+// from the stored record, never taken from the request. In batch mode the record joins
+// the next batch, which is written right away.
+app.post(
+  "/log-record",
+  requireApiKey,
+  route(async (req, res) => {
+    if (!needDb(res)) return;
+    const recordId = req.body && req.body.record_id;
+    if (!isValidRecordId(recordId)) return res.status(400).json({ error: "record_id must look like MA-12345 or NY-..." });
+    const doc = await findCase(dbHandles.cases, recordId);
+    if (!doc) return res.status(404).json({ error: "record not found in the database" });
+    if (config.syncMode === "batch") {
+      if (doc.solana_status !== STATUS.CERTIFIED) {
+        await dbHandles.cases.updateOne({ _id: doc._id }, { $set: { solana_status: STATUS.PENDING } });
+      }
+      if (watcher) await watcher.flush();
+      return res.json({ record_id: recordId, ...(await verifyRecord(recordId, { chain, cases: dbHandles.cases })) });
+    }
+    const status = await syncRecord(doc, { chain, cases: dbHandles.cases });
+    const fresh = await dbHandles.cases.findOne({ _id: doc._id }, { projection: { solana_hash: 1, solana_tx: 1, solana_error: 1 } });
+    res.json({
+      record_id: recordId,
+      status,
+      hash: fresh.solana_hash,
+      transaction: fresh.solana_tx,
+      explorer: fresh.solana_tx ? explorerTx(fresh.solana_tx) : undefined,
+      error: fresh.solana_error,
+    });
+  })
+);
+
+app.use(experimental.PATHS, requireExperimental);
+app.use(experimental.router({ chain, requireApiKey, route }));
+
+async function start() {
+  if (config.mongoUri) {
+    try {
+      dbHandles = await connectDb();
+      console.log(`MongoDB connected (${config.mongoDb}.${config.casesCollection})`);
+      if (config.watchCases) {
+        watcher = await startWatcher({ chain, ...dbHandles, mode: config.syncMode, flushSeconds: config.batchFlushSeconds });
+      }
+    } catch (err) {
+      console.error(`MongoDB unavailable: ${err.message}`);
+    }
+  } else {
+    console.log("MONGODB_URI not set: running with on-chain reads only");
+  }
+  if (!config.apiKey) console.log("BLOCKCHAIN_API_KEY not set: all write routes are disabled");
+  app.listen(config.port, () => console.log(`BailLens audit server on port ${config.port}`));
+}
+
+start();
