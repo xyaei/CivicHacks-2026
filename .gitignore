@@ -26,3 +26,7 @@ test-ledger
 # OS / editor
 .DS_Store
 .vscode/
+
+# Collected public-record extracts and downloaded source files
+backend/pipeline/out/
+backend/pipeline/raw/
