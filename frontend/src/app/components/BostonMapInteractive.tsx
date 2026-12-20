@@ -1,32 +1,39 @@
 import { useState } from 'react';
+
+export interface MapAreaData {
+  displayName: string;
+  /** null means no data, or too few cases to show a median */
+  medianBail: number | null;
+  cases?: number;
+}
 import svgPaths from '../../imports/svg-34a8h8vc18';
 
 interface BostonMapInteractiveProps {
-  getColorForBail: (bail: number) => string;
+  getColorForBail: (bail: number | null) => string;
   onHoverChange: (neighborhood: string | null, region: any, event?: React.MouseEvent) => void;
   hoveredRegion: string | null;
   /** Override medianBail per neighborhood id. Used for date-range heatmap. */
-  neighborhoodData?: Record<string, { displayName: string; medianBail: number }>;
+  neighborhoodData?: Record<string, MapAreaData>;
 }
 
-// Boston neighborhoods data matching SVG IDs
-const bostonNeighborhoodsData: Record<string, { displayName: string; medianBail: number }> = {
-  'allston_brighton': { displayName: 'Allston-Brighton', medianBail: 9000 },
-  'west_roxbury': { displayName: 'West Roxbury', medianBail: 9500 },
-  'hyde_park': { displayName: 'Hyde Park', medianBail: 8200 },
-  'mattapan': { displayName: 'Mattapan', medianBail: 7800 },
-  'roslindale': { displayName: 'Roslindale', medianBail: 8600 },
-  'jamaica_plain': { displayName: 'Jamaica Plain', medianBail: 10500 },
-  'roxbury': { displayName: 'Roxbury', medianBail: 9800 },
-  'south_dorchester': { displayName: 'South Dorchester', medianBail: 8500 },
-  'north_dorchester': { displayName: 'North Dorchester', medianBail: 9300 },
-  'south_boston': { displayName: 'South Boston', medianBail: 13500 },
-  'fenway_kenmore': { displayName: 'Fenway-Kenmore', medianBail: 12200 },
-  'backbay_beaconhill': { displayName: 'Back Bay / Beacon Hill', medianBail: 15600 },
-  'southend': { displayName: 'South End', medianBail: 12800 },
-  'central': { displayName: 'Central', medianBail: 15200 },
-  'charlestown': { displayName: 'Charlestown', medianBail: 11500 },
-  'east_boston': { displayName: 'East Boston', medianBail: 10200 },
+// Map shapes only. Real medians always come from the API; until then every area shows "No data".
+const bostonNeighborhoodsData: Record<string, MapAreaData> = {
+  'allston_brighton': { displayName: 'Allston-Brighton', medianBail: null },
+  'west_roxbury': { displayName: 'West Roxbury', medianBail: null },
+  'hyde_park': { displayName: 'Hyde Park', medianBail: null },
+  'mattapan': { displayName: 'Mattapan', medianBail: null },
+  'roslindale': { displayName: 'Roslindale', medianBail: null },
+  'jamaica_plain': { displayName: 'Jamaica Plain', medianBail: null },
+  'roxbury': { displayName: 'Roxbury', medianBail: null },
+  'south_dorchester': { displayName: 'South Dorchester', medianBail: null },
+  'north_dorchester': { displayName: 'North Dorchester', medianBail: null },
+  'south_boston': { displayName: 'South Boston', medianBail: null },
+  'fenway_kenmore': { displayName: 'Fenway-Kenmore', medianBail: null },
+  'backbay_beaconhill': { displayName: 'Back Bay / Beacon Hill', medianBail: null },
+  'southend': { displayName: 'South End', medianBail: null },
+  'central': { displayName: 'Central', medianBail: null },
+  'charlestown': { displayName: 'Charlestown', medianBail: null },
+  'east_boston': { displayName: 'East Boston', medianBail: null },
 };
 
 // Neighborhood configurations with positioning and viewBox
@@ -136,28 +143,16 @@ export function BostonMapInteractive({
   neighborhoodData,
 }: BostonMapInteractiveProps) {
   const dataByNeighborhood = neighborhoodData
-    ? Object.fromEntries(
-        Object.entries(bostonNeighborhoodsData).map(([id, data]) => [
-          id,
-          {
-            displayName: data.displayName,
-            medianBail: neighborhoodData[id]?.medianBail ?? 0,
-          },
-        ])
-      )
-    : Object.fromEntries(
-        Object.entries(bostonNeighborhoodsData).map(([id, data]) => [
-          id,
-          { displayName: data.displayName, medianBail: 0 },
-        ])
-      );
+    ? { ...bostonNeighborhoodsData, ...neighborhoodData }
+    : bostonNeighborhoodsData;
 
   const handleMouseEnter = (neighborhoodId: string, event: React.MouseEvent) => {
     const data = dataByNeighborhood[neighborhoodId];
     if (data) {
       onHoverChange(data.displayName, {
         name: data.displayName,
-        medianBail: data.medianBail
+        medianBail: data.medianBail,
+        cases: data.cases,
       }, event);
     }
   };

@@ -1,30 +1,37 @@
 import { useState } from 'react';
+
+export interface MapAreaData {
+  displayName: string;
+  /** null means no data, or too few cases to show a median */
+  medianBail: number | null;
+  cases?: number;
+}
 import svgPaths from '../../imports/svg-2cn7c66h8p';
 
 interface MassachusettsMapInteractiveProps {
-  getColorForBail: (bail: number) => string;
+  getColorForBail: (bail: number | null) => string;
   onHoverChange: (county: string | null, region: any, event?: React.MouseEvent) => void;
   hoveredRegion: string | null;
   /** Override medianBail per county (key = lowercase name). Used for date-range heatmap. */
-  countyData?: Record<string, { displayName: string; medianBail: number }>;
+  countyData?: Record<string, MapAreaData>;
 }
 
-// Median bail by county from backend/query_result_cleaned.csv (court_division → county)
-const massachusettsCountiesData: Record<string, { displayName: string; medianBail: number }> = {
-  'berkshire': { displayName: 'Berkshire', medianBail: 75 },
-  'franklin': { displayName: 'Franklin', medianBail: 0 },
-  'hampshire': { displayName: 'Hampshire', medianBail: 5000 },
-  'hampden': { displayName: 'Hampden', medianBail: 1000 },
-  'worcester': { displayName: 'Worcester', medianBail: 5000 },
-  'middlesex': { displayName: 'Middlesex', medianBail: 10000 },
-  'essex': { displayName: 'Essex', medianBail: 0 },
-  'suffolk': { displayName: 'Suffolk', medianBail: 0 },
-  'norfolk': { displayName: 'Norfolk', medianBail: 0 },
-  'bristol': { displayName: 'Bristol', medianBail: 5000 },
-  'plymouth': { displayName: 'Plymouth', medianBail: 10000 },
-  'barnstable': { displayName: 'Barnstable', medianBail: 7500 },
-  'dukes': { displayName: 'Dukes', medianBail: 2500 },
-  'nantucket': { displayName: 'Nantucket', medianBail: 10000 },
+// Map shapes only. Real medians always come from the API; until then every area shows "No data".
+const massachusettsCountiesData: Record<string, MapAreaData> = {
+  'berkshire': { displayName: 'Berkshire', medianBail: null },
+  'franklin': { displayName: 'Franklin', medianBail: null },
+  'hampshire': { displayName: 'Hampshire', medianBail: null },
+  'hampden': { displayName: 'Hampden', medianBail: null },
+  'worcester': { displayName: 'Worcester', medianBail: null },
+  'middlesex': { displayName: 'Middlesex', medianBail: null },
+  'essex': { displayName: 'Essex', medianBail: null },
+  'suffolk': { displayName: 'Suffolk', medianBail: null },
+  'norfolk': { displayName: 'Norfolk', medianBail: null },
+  'bristol': { displayName: 'Bristol', medianBail: null },
+  'plymouth': { displayName: 'Plymouth', medianBail: null },
+  'barnstable': { displayName: 'Barnstable', medianBail: null },
+  'dukes': { displayName: 'Dukes', medianBail: null },
+  'nantucket': { displayName: 'Nantucket', medianBail: null },
 };
 
 export function MassachusettsMapInteractive({
@@ -42,7 +49,8 @@ export function MassachusettsMapInteractive({
     if (data) {
       onHoverChange(data.displayName, {
         name: data.displayName,
-        medianBail: data.medianBail
+        medianBail: data.medianBail,
+        cases: data.cases,
       }, event);
     }
   };

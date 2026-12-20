@@ -1,12 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Volume2, X } from "lucide-react";
-import { fetchJudges, fetchJudgeStats, fetchOutlierBrief, playTts } from "../api";
+import { fetchJudges, fetchJudgeStats, fetchOutlierBrief, playTts, type JudgeStats } from "../api";
 import { useLanguage } from "../LanguageContext";
-
-type JudgeStats = {
-  bailComparison: { category: string; your: number; peers: number; courtAvg: number }[];
-  judge: string;
-};
+import { money } from "../format";
 
 export function JudgesSection({
   state,
@@ -57,7 +53,7 @@ export function JudgesSection({
     setBrief(null);
     fetchJudgeStats(selected, dateRange, state, crime || null)
       .then(setStats)
-      .catch(() => setStats({ bailComparison: [], judge: selected }))
+      .catch(() => setStats({ bailComparison: [], trendData: [], judge: selected }))
       .finally(() => setStatsLoading(false));
   }, [selected, state, dateRange, crime]);
 
@@ -81,11 +77,11 @@ export function JudgesSection({
     setOpen(false);
   };
 
-  const requestBrief = (category: string, your: number, courtAvg: number) => {
+  const requestBrief = (category: string) => {
     if (!selected) return;
     setExpandedCategory(category);
     setBrief(null);
-    fetchOutlierBrief(selected, category, your, courtAvg, language)
+    fetchOutlierBrief(selected, category, language, state)
       .then((r) => setBrief(r.ai_summary ?? ""))
       .catch(() => setBrief(t("judges_couldNotLoad")));
   };
@@ -211,7 +207,7 @@ export function JudgesSection({
                     <tr className="border-b border-gray-200 text-left text-gray-600">
                       <th className="py-1 pr-4">{t("judges_charge")}</th>
                       <th className="py-1 pr-2">{t("judges_judgeCol")}</th>
-                      <th className="py-1 pr-2">{t("judges_courtAvg")}</th>
+                      <th className="py-1 pr-2">Other judges</th>
                       <th className="py-1"></th>
                     </tr>
                   </thead>
@@ -219,21 +215,38 @@ export function JudgesSection({
                     {stats.bailComparison.map((row) => (
                       <tr key={row.category} className="border-b border-gray-100">
                         <td className="py-1.5 pr-4 text-gray-900">{row.category}</td>
-                        <td className="py-1.5 pr-2">${row.your.toLocaleString()}</td>
-                        <td className="py-1.5 pr-2">${row.courtAvg.toLocaleString()}</td>
+                        <td className="py-1.5 pr-2 whitespace-nowrap">
+                          {money(row.your)} <span className="text-xs text-gray-400">({row.yourCount})</span>
+                        </td>
+                        <td className="py-1.5 pr-2 whitespace-nowrap">
+                          {money(row.peers)} <span className="text-xs text-gray-400">({row.peerCount})</span>
+                        </td>
                         <td className="py-1.5">
-                          <button
-                            type="button"
-                            onClick={() => requestBrief(row.category, row.your, row.courtAvg)}
-                            className="text-xs font-medium text-blue-600 hover:text-blue-700"
-                          >
-                            {t("judges_aiBrief")}
-                          </button>
+                          {row.enoughData ? (
+                            <button
+                              type="button"
+                              onClick={() => requestBrief(row.category)}
+                              className="text-xs font-medium text-[#005ea2] hover:text-[#1a4480]"
+                            >
+                              {t("judges_aiBrief")}
+                            </button>
+                          ) : (
+                            <span
+                              className="text-xs text-gray-400"
+                              title={`Needs at least ${stats.minCases ?? 10} cases on each side for a fair comparison`}
+                            >
+                              Too few cases
+                            </span>
+                          )}
                         </td>
                       </tr>
                     ))}
                   </tbody>
                 </table>
+                <p className="mt-2 text-xs text-gray-500">
+                  Median bond, with the number of cases in brackets. Differences can come from case details this data does not
+                  include (prior record, flight risk, personal circumstances), so they are not evidence of bias on their own.
+                </p>
               </div>
             )}
             {expandedCategory && (

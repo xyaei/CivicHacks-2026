@@ -1,18 +1,21 @@
 import { useEffect, useState } from "react";
 import { DollarSign, Scale, Database, Users } from "lucide-react";
-import { fetchSummary } from "../api";
+import { fetchSummary, type Summary } from "../api";
 import { useLanguage } from "../LanguageContext";
+import { money, shortDate, sourceLabel } from "../format";
 
 function MetricCard({
   icon,
   label,
   value,
   valueClassName = "text-2xl font-semibold text-gray-900 mb-1",
+  note,
 }: {
   icon: React.ReactNode;
   label: string;
   value: string;
   valueClassName?: string;
+  note?: string;
 }) {
   return (
     <div className="bg-white border border-gray-300 rounded-sm p-4 shadow-sm">
@@ -21,6 +24,7 @@ function MetricCard({
       </div>
       <div className={valueClassName}>{value}</div>
       <div className="text-xs font-medium uppercase tracking-wide text-gray-600">{label}</div>
+      {note && <div className="mt-1 text-[11px] text-gray-500">{note}</div>}
     </div>
   );
 }
@@ -33,12 +37,7 @@ interface MetricsBarProps {
 
 export function MetricsBar({ dateRange, state, crime }: MetricsBarProps) {
   const { t } = useLanguage();
-  const [summary, setSummary] = useState<{
-    total_cases?: number;
-    median_bond?: number;
-    mean_bond?: number;
-    most_common_crime?: string;
-  } | null>(null);
+  const [summary, setSummary] = useState<Summary | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -73,24 +72,50 @@ export function MetricsBar({ dateRange, state, crime }: MetricsBarProps) {
   }
 
   const totalCases = summary.total_cases ?? 0;
-  const medianBond = summary.median_bond ?? 0;
-  const meanBond = summary.mean_bond ?? 0;
-  const mostCommonCrime = summary.most_common_crime?.trim() || "—";
-  const crimeDisplay = mostCommonCrime.length > 40 ? mostCommonCrime.slice(0, 37) + "…" : mostCommonCrime;
+  const withBond = summary.cases_with_bond ?? 0;
+  const charge = summary.most_common_charge?.trim() || "No data";
+  const chargeDisplay = charge.length > 40 ? charge.slice(0, 37) + "…" : charge;
 
   return (
     <div className="mb-6">
       {totalCases === 0 && (
         <div className="mb-4 rounded-sm border border-amber-200 bg-amber-50 p-3 text-sm text-amber-800">
-          {t("metrics_emptyRange")}
+          No cases match these filters{summary.data_through ? `. The data for this state runs through ${shortDate(summary.data_through)}` : ""}.
         </div>
       )}
       <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
-        <MetricCard icon={<Database className="size-5 text-gray-700" />} label={t("metrics_totalCases")} value={totalCases.toLocaleString()} />
-        <MetricCard icon={<Users className="size-5 text-gray-700" />} label={t("metrics_medianBail")} value={`$${medianBond.toLocaleString()}`} />
-        <MetricCard icon={<DollarSign className="size-5 text-gray-700" />} label={t("metrics_meanBail")} value={`$${meanBond.toLocaleString()}`} valueClassName="text-sm font-semibold text-gray-900 mb-1" />
-        <MetricCard icon={<Scale className="size-5 text-gray-700" />} label={t("metrics_commonCrime")} value={crimeDisplay} valueClassName="text-sm font-semibold text-gray-900 mb-1 leading-tight" />
+        <MetricCard
+          icon={<Database className="size-5 text-gray-700" />}
+          label={t("metrics_totalCases")}
+          value={totalCases.toLocaleString()}
+          note={totalCases ? `${withBond.toLocaleString()} with a recorded bond` : undefined}
+        />
+        <MetricCard
+          icon={<Users className="size-5 text-gray-700" />}
+          label={t("metrics_medianBail")}
+          value={money(summary.median_bond)}
+          note={summary.median_cash != null ? `Median cash bail: ${money(summary.median_cash)}` : undefined}
+        />
+        <MetricCard
+          icon={<DollarSign className="size-5 text-gray-700" />}
+          label={t("metrics_meanBail")}
+          value={money(summary.mean_bond)}
+          valueClassName="text-sm font-semibold text-gray-900 mb-1"
+          note={summary.mean_bond != null ? "Pulled up by a few very large bonds" : undefined}
+        />
+        <MetricCard
+          icon={<Scale className="size-5 text-gray-700" />}
+          label={t("metrics_commonCrime")}
+          value={chargeDisplay}
+          valueClassName="text-sm font-semibold text-gray-900 mb-1 leading-tight"
+          note="Charges are allegations, not convictions"
+        />
       </div>
+      <p className="mt-2 text-xs text-gray-500">
+        Source: {sourceLabel(summary.source)}
+        {summary.data_through && <> · Data through {shortDate(summary.data_through)} · Date filters use the case filing date and count back from that day</>}
+        {" · "}Cases without a recorded bond are left out of bond figures.
+      </p>
     </div>
   );
 }

@@ -12,8 +12,10 @@ import {
   fetchDistribution,
   fetchDistributionByCategory,
   fetchSummary,
+  type Summary,
   type DistributionByCategoryEntry,
 } from "../api";
+import { money } from "../format";
 import { useLanguage } from "../LanguageContext";
 import { LANGUAGE_OPTIONS, type Language, type MessageKey } from "../i18n";
 import { PrototypeSwitcher, readVariant, writeVariant, type PrototypeVariant } from "./PrototypeSwitcher";
@@ -43,7 +45,6 @@ const STATE_OPTIONS = [
   { value: "US", labelKey: "map_unitedStates" as const },
   { value: "MA", labelKey: "app_massachusetts" as const },
   { value: "NY", labelKey: "app_newYork" as const },
-  { value: "NJ", labelKey: "app_newJersey" as const },
   { value: "PA", labelKey: "app_pennsylvania" as const },
 ];
 
@@ -197,12 +198,7 @@ function useCategories() {
 }
 
 function useSummary(dateRange: string, state: string, crime: string) {
-  const [summary, setSummary] = useState<{
-    total_cases?: number;
-    median_bond?: number;
-    mean_bond?: number;
-    most_common_crime?: string;
-  } | null>(null);
+  const [summary, setSummary] = useState<Partial<Summary> | null>(null);
   useEffect(() => {
     setSummary(null);
     fetchSummary(dateRange, state, crime || null).then(setSummary).catch(() => setSummary({}));
@@ -386,7 +382,7 @@ function CompactMetrics({
   if (!summary) {
     return <div className="text-sm" style={{ color: palette.ink2 }}>Loading metrics…</div>;
   }
-  const mostCommon = summary.most_common_crime?.trim() || "—";
+  const mostCommon = summary.most_common_charge?.trim() || "—";
   const empty = (summary.total_cases ?? 0) === 0;
 
   return (
@@ -399,8 +395,8 @@ function CompactMetrics({
         </p>
       )}
       <MetricChip label={t("metrics_totalCases")} value={(summary.total_cases ?? 0).toLocaleString()} palette={palette} />
-      <MetricChip label={t("metrics_medianBail")} value={`$${(summary.median_bond ?? 0).toLocaleString()}`} palette={palette} />
-      <MetricChip label={t("metrics_meanBail")} value={`$${Math.round(summary.mean_bond ?? 0).toLocaleString()}`} palette={palette} />
+      <MetricChip label={t("metrics_medianBail")} value={money(summary.median_bond)} palette={palette} />
+      <MetricChip label={t("metrics_meanBail")} value={money(summary.mean_bond)} palette={palette} />
       <MetricChip label={t("metrics_commonCrime")} value={mostCommon} palette={palette} wide />
     </div>
   );

@@ -3,8 +3,10 @@ import { Info, Map as MapIcon, Grid3x3 } from 'lucide-react';
 import { BostonMapInteractive } from './BostonMapInteractive';
 import { MassachusettsMapInteractive } from './MassachusettsMapInteractive';
 import { ChoroplethMap, type MapFeature } from './ChoroplethMap';
-import { fetchGrid, fetchHeatmap, fetchStateSummaries, type GridResponse } from '../api';
+import { fetchGrid, fetchHeatmap, fetchStateSummaries, type GridCell, type GridResponse, type HeatmapData } from '../api';
 import { useLanguage } from '../LanguageContext';
+import { money } from '../format';
+import { COLORS, RAMP, textOn } from '../palette';
 
 interface HeatmapProps {
   dateRange: string;
@@ -13,7 +15,8 @@ interface HeatmapProps {
   onStateChange: (state: string) => void;
 }
 
-const LOADED_STATES = new Set(['MA', 'NY', 'NJ', 'PA']);
+// New Jersey is not loaded: the only NJ files available were sample reports, not case data.
+const LOADED_STATES = new Set(['MA', 'NY', 'PA']);
 
 type UsMapFile = { viewBox: string; features: MapFeature[] };
 type CountyMapFile = { viewBox: string; state: string; name: string; features: MapFeature[] };
@@ -50,138 +53,140 @@ const BOSTON_NAME_TO_ID: Record<string, string> = {
   'West Roxbury': 'west_roxbury',
 };
 
-// Boston neighborhoods (grid/layout); medianBail overridden from API when available
+// Boston neighborhoods (layout only). Real medians come from the API; nothing is filled in by hand.
 const bostonNeighborhoodsBase = [
   { 
     name: 'Charlestown', 
-    medianBail: 11500,
+    medianBail: null as number | null,
     cx: 450,
     cy: 100,
     r: 40,
   },
   { 
     name: 'East Boston', 
-    medianBail: 10200,
+    medianBail: null as number | null,
     cx: 600,
     cy: 120,
     r: 50,
   },
   { 
     name: 'Allston', 
-    medianBail: 8800,
+    medianBail: null as number | null,
     cx: 150,
     cy: 200,
     r: 45,
   },
   { 
     name: 'Brighton', 
-    medianBail: 9200,
+    medianBail: null as number | null,
     cx: 100,
     cy: 250,
     r: 45,
   },
   { 
     name: 'Back Bay', 
-    medianBail: 14800,
+    medianBail: null as number | null,
     cx: 400,
     cy: 220,
     r: 35,
   },
   { 
     name: 'Beacon Hill', 
-    medianBail: 16500,
+    medianBail: null as number | null,
     cx: 440,
     cy: 180,
     r: 25,
   },
   { 
     name: 'Downtown', 
-    medianBail: 15200,
+    medianBail: null as number | null,
     cx: 480,
     cy: 200,
     r: 30,
   },
   { 
     name: 'North End', 
-    medianBail: 13200,
+    medianBail: null as number | null,
     cx: 500,
     cy: 160,
     r: 25,
   },
   { 
     name: 'South End', 
-    medianBail: 12800,
+    medianBail: null as number | null,
     cx: 420,
     cy: 260,
     r: 35,
   },
   { 
     name: 'Roxbury', 
-    medianBail: 9800,
+    medianBail: null as number | null,
     cx: 380,
     cy: 320,
     r: 50,
   },
   { 
     name: 'Jamaica Plain', 
-    medianBail: 10500,
+    medianBail: null as number | null,
     cx: 300,
     cy: 380,
     r: 50,
   },
   { 
     name: 'Dorchester', 
-    medianBail: 8900,
+    medianBail: null as number | null,
     cx: 480,
     cy: 400,
     r: 60,
   },
   { 
     name: 'Mattapan', 
-    medianBail: 7800,
+    medianBail: null as number | null,
     cx: 380,
     cy: 500,
     r: 45,
   },
   { 
     name: 'Hyde Park', 
-    medianBail: 8200,
+    medianBail: null as number | null,
     cx: 350,
     cy: 560,
     r: 45,
   },
   { 
     name: 'West Roxbury', 
-    medianBail: 9500,
+    medianBail: null as number | null,
     cx: 200,
     cy: 480,
     r: 55,
   },
 ];
 
-const getColorForBail = (bail: number) => {
-  if (!bail) return 'var(--bl-map-empty, #f3f4f6)';
-  if (bail < 6000) return 'var(--bl-map-1, #dbeafe)';
-  if (bail < 8000) return 'var(--bl-map-2, #bfdbfe)';
-  if (bail < 10000) return 'var(--bl-map-3, #93c5fd)';
-  if (bail < 12000) return 'var(--bl-map-4, #60a5fa)';
-  if (bail < 14000) return 'var(--bl-map-5, #3b82f6)';
-  return 'var(--bl-map-6, #2563eb)';
-};
+// Thresholds follow the real data: most county medians are between $250 and $10,000.
+const SCALE = [
+  { max: 1000, label: 'Under $1K' },
+  { max: 2500, label: '$1K to $2.5K' },
+  { max: 5000, label: '$2.5K to $5K' },
+  { max: 7500, label: '$5K to $7.5K' },
+  { max: 10000, label: '$7.5K to $10K' },
+  { max: 25000, label: '$10K to $25K' },
+  { max: Infinity, label: '$25K and up' },
+].map((step, i) => ({ ...step, color: RAMP[i] }));
 
-const getTextColorForBail = (bail: number) => {
-  if (bail < 10000) return 'var(--bl-map-ink, #111827)';
-  return 'var(--bl-map-ink-on-dark, #ffffff)';
-};
+/** No data (null) is gray. A real $0 median is a value, so it gets the first color. */
+const getColorForBail = (bail: number | null | undefined) =>
+  bail === null || bail === undefined ? COLORS.noData : (SCALE.find((s) => bail < s.max) ?? SCALE[SCALE.length - 1]).color;
+
+const getTextColorForBail = (bail: number | null | undefined) =>
+  bail === null || bail === undefined ? COLORS.inkSecondary : textOn(getColorForBail(bail));
 
 const getBailLegendRanges = () => [
-  { label: '$0 – $6K', color: 'var(--bl-map-1, #dbeafe)' },
-  { label: '$6K – $8K', color: 'var(--bl-map-2, #bfdbfe)' },
-  { label: '$8K – $10K', color: 'var(--bl-map-3, #93c5fd)' },
-  { label: '$10K – $12K', color: 'var(--bl-map-4, #60a5fa)' },
-  { label: '$12K – $14K', color: 'var(--bl-map-5, #3b82f6)' },
-  { label: '$14K+', color: 'var(--bl-map-6, #2563eb)' },
+  ...SCALE.map(({ label, color }) => ({ label, color })),
+  { label: 'No data / too few cases', color: COLORS.noData },
 ];
+
+const shortMoney = (v: number | null | undefined) =>
+  v === null || v === undefined ? '—' : v >= 1000 ? `$${(v / 1000).toFixed(v % 1000 === 0 ? 0 : 1)}K` : `$${Math.round(v)}`;
 
 function GeographicMapView({ 
   regions,
@@ -191,8 +196,8 @@ function GeographicMapView({
 }: { 
   regions: any[];
   isMassachusetts: boolean;
-  countyData?: Record<string, { displayName: string; medianBail: number }>;
-  neighborhoodData?: Record<string, { displayName: string; medianBail: number }>;
+  countyData?: Record<string, { displayName: string; medianBail: number | null; cases?: number }>;
+  neighborhoodData?: Record<string, { displayName: string; medianBail: number | null; cases?: number }>;
 }) {
   const [hoveredRegion, setHoveredRegion] = useState<string | null>(null);
   const [tooltipData, setTooltipData] = useState<{ region: any; x: number; y: number } | null>(null);
@@ -265,15 +270,17 @@ function GeographicMapView({
             }}
           >
             <p className="text-xs font-bold uppercase tracking-wider text-gray-400 mb-1">
-              {isMassachusetts ? 'County Data' : 'Neighborhood Data'}
+              {isMassachusetts ? 'County (court location)' : 'Boston court area'}
             </p>
             <p className="text-base font-semibold text-white">{tooltipData.region.name}</p>
             <div className="mt-2 pt-2 border-t border-gray-700">
               <div className="flex justify-between items-center gap-4">
-                <span className="text-xs text-gray-300">Median Bail</span>
-                <span className="text-sm font-mono font-bold text-blue-300">
-                  ${tooltipData.region.medianBail.toLocaleString()}
-                </span>
+                <span className="text-xs text-gray-300">Median bond</span>
+                <span className="text-sm font-mono font-bold text-[#aacdec]">{money(tooltipData.region.medianBail)}</span>
+              </div>
+              <div className="flex justify-between items-center gap-4">
+                <span className="text-xs text-gray-300">Cases with a bond</span>
+                <span className="text-sm font-mono">{tooltipData.region.cases ?? 0}</span>
               </div>
             </div>
           </div>
@@ -318,14 +325,14 @@ function GridHeatmapView({
   emptyLabel: string;
   casesLabel: string;
 }) {
-  const [hoveredCell, setHoveredCell] = useState<{ location: string; category: string; medianBail: number; count: number } | null>(null);
-  const [tooltipData, setTooltipData] = useState<{ data: { location: string; category: string; medianBail: number; count: number }; x: number; y: number } | null>(null);
+  const [hoveredCell, setHoveredCell] = useState<GridCell | null>(null);
+  const [tooltipData, setTooltipData] = useState<{ data: GridCell; x: number; y: number } | null>(null);
   const cellWidth = 108;
   const cellHeight = 40;
   const locations = grid?.locations ?? [];
   const categories = grid?.categories ?? [];
   const cellMap = useMemo(() => {
-    const next = new Map<string, { location: string; category: string; medianBail: number; count: number }>();
+    const next = new Map<string, GridCell>();
     (grid?.cells ?? []).forEach((cell) => {
       next.set(`${cell.location}||${cell.category}`, cell);
     });
@@ -369,7 +376,7 @@ function GridHeatmapView({
                     style={{
                       width: `${cellWidth}px`,
                       height: `${cellHeight}px`,
-                      backgroundColor: cellData ? getColorForBail(cellData.medianBail) : 'var(--bl-map-empty, #f3f4f6)',
+                      backgroundColor: getColorForBail(cellData?.medianBail),
                       transform: isHovered ? 'scale(1.05)' : 'scale(1)',
                       zIndex: isHovered ? 10 : 1,
                     }}
@@ -388,13 +395,9 @@ function GridHeatmapView({
                       setTooltipData(null);
                     }}
                   >
-                    <div className="flex items-center justify-center h-full">
-                      <span
-                        className="text-xs font-semibold"
-                        style={{ color: cellData ? getTextColorForBail(cellData.medianBail) : '#6b7280' }}
-                      >
-                        {cellData ? `$${(cellData.medianBail / 1000).toFixed(1)}K` : '—'}
-                      </span>
+                    <div className="flex h-full flex-col items-center justify-center leading-none" style={{ color: getTextColorForBail(cellData?.medianBail) }}>
+                      <span className="text-xs font-semibold">{shortMoney(cellData?.medianBail)}</span>
+                      <span className="mt-0.5 text-[10px] opacity-75">n={cellData?.count ?? 0}</span>
                     </div>
                   </div>
                 );
@@ -415,17 +418,16 @@ function GridHeatmapView({
             <p className="text-base font-semibold text-white">{tooltipData.data.category}</p>
             <div className="mt-2 pt-2 border-t border-gray-700 space-y-1">
               <div className="flex justify-between items-center gap-4">
-                <span className="text-xs text-gray-300">Median Bail</span>
-                <span className="text-sm font-mono font-bold text-blue-300">
-                  ${tooltipData.data.medianBail.toLocaleString()}
-                </span>
+                <span className="text-xs text-gray-300">Median bond</span>
+                <span className="text-sm font-mono font-bold text-[#aacdec]">{money(tooltipData.data.medianBail)}</span>
               </div>
               <div className="flex justify-between items-center gap-4">
                 <span className="text-xs text-gray-300">{casesLabel}</span>
-                <span className="text-sm font-mono font-bold text-blue-300">
-                  {tooltipData.data.count.toLocaleString()}
-                </span>
+                <span className="text-sm font-mono">{tooltipData.data.count.toLocaleString()}</span>
               </div>
+              {tooltipData.data.medianBail === null && (
+                <p className="text-[11px] text-amber-300">Fewer than {grid?.minCases ?? 10} cases, so no median is shown.</p>
+              )}
             </div>
           </div>
         )}
@@ -446,6 +448,7 @@ function MapTooltip({
   label,
   name,
   medianBail,
+  cases,
   emptyLabel,
   x,
   y,
@@ -453,6 +456,7 @@ function MapTooltip({
   label: string;
   name: string;
   medianBail: number | null;
+  cases?: number;
   emptyLabel: string;
   x: number;
   y: number;
@@ -466,11 +470,18 @@ function MapTooltip({
       <p className="text-base font-semibold text-white">{name}</p>
       <div className="mt-2 pt-2 border-t border-gray-700">
         <div className="flex justify-between items-center gap-4">
-          <span className="text-xs text-gray-300">Median Bail</span>
-          <span className="text-sm font-mono font-bold text-blue-300">
-            {medianBail ? `$${medianBail.toLocaleString()}` : emptyLabel}
-          </span>
+          <span className="text-xs text-gray-300">Median bond</span>
+          <span className="text-sm font-mono font-bold text-[#aacdec]">{money(medianBail, emptyLabel)}</span>
         </div>
+        {cases !== undefined && (
+          <div className="flex justify-between items-center gap-4">
+            <span className="text-xs text-gray-300">Cases with a bond</span>
+            <span className="text-sm font-mono">{cases.toLocaleString()}</span>
+          </div>
+        )}
+        {medianBail === null && (cases ?? 0) > 0 && (
+          <p className="text-[11px] text-amber-300">Too few cases for a median.</p>
+        )}
       </div>
     </div>
   );
@@ -482,7 +493,7 @@ function BailLegend() {
       <div className="flex items-center justify-center">
         <div className="inline-flex max-w-full flex-col gap-2">
           <div className="text-xs font-semibold text-gray-700 uppercase tracking-wide text-center mb-1">
-            Median Bail Amount
+            Median bond amount
           </div>
           <div className="flex flex-wrap items-center justify-center gap-2">
             {getBailLegendRanges().map((range) => (
@@ -510,13 +521,9 @@ export function BailHeatmap({ dateRange, state, crime, onStateChange }: HeatmapP
   const [usMap, setUsMap] = useState<UsMapFile | null>(null);
   const [countyMap, setCountyMap] = useState<CountyMapFile | null>(null);
   const [mapError, setMapError] = useState<string | null>(null);
-  const [tooltip, setTooltip] = useState<{ label: string; name: string; medianBail: number | null; x: number; y: number } | null>(null);
-  const [heatmapData, setHeatmapData] = useState<{
-    massachusetts: { name: string; medianBail: number }[];
-    boston: { name: string; medianBail: number }[];
-    counties?: { name: string; medianBail: number }[];
-  } | null>(null);
-  const [stateMedians, setStateMedians] = useState<Record<string, number>>({});
+  const [tooltip, setTooltip] = useState<{ label: string; name: string; medianBail: number | null; cases?: number; x: number; y: number } | null>(null);
+  const [heatmapData, setHeatmapData] = useState<HeatmapData | null>(null);
+  const [stateMedians, setStateMedians] = useState<Record<string, number | null>>({});
   const [gridData, setGridData] = useState<GridResponse | null>(null);
   const [gridLoading, setGridLoading] = useState(false);
 
@@ -538,7 +545,7 @@ export function BailHeatmap({ dateRange, state, crime, onStateChange }: HeatmapP
   useEffect(() => {
     fetchStateSummaries(dateRange)
       .then((rows) => {
-        const next: Record<string, number> = {};
+        const next: Record<string, number | null> = {};
         rows.forEach((row) => {
           next[row.state] = row.median_bond;
         });
@@ -585,10 +592,19 @@ export function BailHeatmap({ dateRange, state, crime, onStateChange }: HeatmapP
     };
   }, [selectedState]);
 
+  // County medians for the selected state (null = too few cases) and the case count behind each.
   const maCountyMedians = useMemo(() => {
-    const byName: Record<string, number> = {};
+    const byName: Record<string, number | null> = {};
     (heatmapData?.counties ?? heatmapData?.massachusetts ?? []).forEach((c) => {
       byName[c.name] = c.medianBail;
+    });
+    return byName;
+  }, [heatmapData]);
+
+  const countyCases = useMemo(() => {
+    const byName: Record<string, number> = {};
+    (heatmapData?.counties ?? heatmapData?.massachusetts ?? []).forEach((c) => {
+      byName[c.name] = c.cases ?? 0;
     });
     return byName;
   }, [heatmapData]);
@@ -596,32 +612,32 @@ export function BailHeatmap({ dateRange, state, crime, onStateChange }: HeatmapP
   const massachusettsCounties = useMemo(() => {
     return massachusettsCountiesBase.map((c) => ({
       ...c,
-      medianBail: maCountyMedians[c.name] ?? 0,
+      medianBail: maCountyMedians[c.name] ?? null,
     }));
   }, [maCountyMedians]);
 
   const bostonNeighborhoods = useMemo(() => {
-    const byName: Record<string, number> = {};
+    const byName: Record<string, number | null> = {};
     (heatmapData?.boston ?? []).forEach((n) => {
       byName[n.name] = n.medianBail;
     });
     return bostonNeighborhoodsBase.map((n) => ({
       ...n,
-      medianBail: byName[n.name] ?? 0,
+      medianBail: byName[n.name] ?? null,
     }));
   }, [heatmapData]);
 
   const neighborhoodDataForMap = useMemo(() => {
-    const out: Record<string, { displayName: string; medianBail: number }> = {};
+    const out: Record<string, { displayName: string; medianBail: number | null; cases?: number }> = {};
     (heatmapData?.boston ?? []).forEach((n) => {
       const id = BOSTON_NAME_TO_ID[n.name];
-      if (id) out[id] = { displayName: n.name, medianBail: n.medianBail };
+      if (id) out[id] = { displayName: n.name, medianBail: n.medianBail, cases: n.cases };
     });
     return out;
   }, [heatmapData]);
 
   const maStateMedian = useMemo(
-    () => stateMedians.MA || medianOf(Object.values(maCountyMedians).filter((v) => v > 0)),
+    () => stateMedians.MA ?? null,
     [stateMedians, maCountyMedians],
   );
 
@@ -814,8 +830,7 @@ export function BailHeatmap({ dateRange, state, crime, onStateChange }: HeatmapP
                   viewBox={usMap.viewBox}
                   features={usMap.features}
                   getFill={(feature) => {
-                    const median = feature.abbr ? stateMedians[feature.abbr] : 0;
-                    return median ? getColorForBail(median) : 'var(--bl-map-empty, #e5e7eb)';
+                    return getColorForBail(feature.abbr ? stateMedians[feature.abbr] : null);
                   }}
                   onSelect={openState}
                   onHoverChange={(feature, event) => {
@@ -827,7 +842,7 @@ export function BailHeatmap({ dateRange, state, crime, onStateChange }: HeatmapP
                     setTooltip({
                       label: t('map_state'),
                       name: feature.name,
-                      medianBail: feature.abbr ? (stateMedians[feature.abbr] || null) : null,
+                      medianBail: feature.abbr ? (stateMedians[feature.abbr] ?? null) : null,
                       x: rect.left + rect.width / 2,
                       y: rect.top - 8,
                     });
@@ -839,7 +854,7 @@ export function BailHeatmap({ dateRange, state, crime, onStateChange }: HeatmapP
                   viewBox={countyMap.viewBox}
                   features={countyMap.features}
                   getFill={(feature) =>
-                    selectedHasData ? getColorForBail(maCountyMedians[feature.name] ?? 0) : 'var(--bl-map-empty, #e5e7eb)'
+                    getColorForBail(selectedHasData ? maCountyMedians[feature.name] : null)
                   }
                   onHoverChange={(feature, event) => {
                     if (!feature || !event) {
@@ -850,7 +865,8 @@ export function BailHeatmap({ dateRange, state, crime, onStateChange }: HeatmapP
                     setTooltip({
                       label: t('map_county'),
                       name: feature.name,
-                      medianBail: selectedHasData ? (maCountyMedians[feature.name] ?? 0) : null,
+                      medianBail: selectedHasData ? (maCountyMedians[feature.name] ?? null) : null,
+                      cases: selectedHasData ? (countyCases[feature.name] ?? 0) : undefined,
                       x: rect.left + rect.width / 2,
                       y: rect.top - 8,
                     });
@@ -866,6 +882,7 @@ export function BailHeatmap({ dateRange, state, crime, onStateChange }: HeatmapP
                 label={tooltip.label}
                 name={tooltip.name}
                 medianBail={tooltip.medianBail}
+                cases={tooltip.cases}
                 emptyLabel={t('map_noData')}
                 x={tooltip.x}
                 y={tooltip.y}

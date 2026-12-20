@@ -12,7 +12,8 @@ import {
 import { fetchDistribution, fetchDistributionByCategory, type DistributionByCategoryEntry } from "../api";
 import { useLanguage } from "../LanguageContext";
 
-const COLORS = ["#93c5fd", "#60a5fa", "#3b82f6", "#2563eb", "#1d4ed8", "#1e40af"];
+import { BAR_RAMP as COLORS, COLORS as PALETTE } from "../palette";
+import { money } from "../format";
 
 interface DistributionEntry {
   range: string;
@@ -177,7 +178,7 @@ export function BailDistribution({ dateRange, state, crime, onCrimeChange }: Bai
                   />
                   <Tooltip
                     formatter={(value: number, _name, item) => [
-                      `${value.toLocaleString()} · $${Number(item?.payload?.medianBail || 0).toLocaleString()}`,
+                      `${value.toLocaleString()} cases · median ${money(item?.payload?.medianBail, "too few cases")}`,
                       t("dist_countMedian"),
                     ]}
                     contentStyle={{ fontSize: 12 }}
@@ -197,7 +198,7 @@ export function BailDistribution({ dateRange, state, crime, onCrimeChange }: Bai
                     {categoriesWithData.map((row) => (
                       <Cell
                         key={row.category}
-                        fill={row.category === (crime || focusCategory) ? "#1e3a8a" : "#3b82f6"}
+                        fill={row.category === (crime || focusCategory) ? PALETTE.primaryDark : COLORS[1]}
                       />
                     ))}
                   </Bar>
@@ -211,7 +212,7 @@ export function BailDistribution({ dateRange, state, crime, onCrimeChange }: Bai
                 </h4>
                 {selectedCategory && (
                   <span className="text-xs text-gray-500">
-                    {selectedCategory.count.toLocaleString()} · ${Number(selectedCategory.medianBail || 0).toLocaleString()}
+                    {selectedCategory.count.toLocaleString()} cases · median {money(selectedCategory.medianBail, "too few cases")}
                   </span>
                 )}
               </div>
@@ -228,7 +229,7 @@ export function BailDistribution({ dateRange, state, crime, onCrimeChange }: Bai
                     />
                     <YAxis tick={{ fontSize: 11, fill: "#374151" }} />
                     <Tooltip content={<CustomTooltip />} />
-                    <Bar dataKey="count" fill="#1d4ed8" radius={[2, 2, 0, 0]} />
+                    <Bar dataKey="count" fill={PALETTE.primary} radius={[2, 2, 0, 0]} />
                   </BarChart>
                 </ResponsiveContainer>
               ) : (
@@ -259,7 +260,7 @@ export function BailDistribution({ dateRange, state, crime, onCrimeChange }: Bai
                       >
                         <td className="px-3 py-1.5 text-gray-900">{row.category}</td>
                         <td className="px-3 py-1.5">{row.count.toLocaleString()}</td>
-                        <td className="px-3 py-1.5">${Number(row.medianBail || 0).toLocaleString()}</td>
+                        <td className="px-3 py-1.5">{money(row.medianBail, "Too few cases")}</td>
                       </tr>
                     ))}
                   </tbody>

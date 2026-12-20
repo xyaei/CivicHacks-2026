@@ -1,228 +1,189 @@
-import React, { useEffect, useState } from "react";
-import { Shield, Clock, ExternalLink, Wallet, CheckCircle } from "lucide-react";
+import { useEffect, useState } from "react";
+import { motion, AnimatePresence } from "motion/react";
+import { Shield, Clock, ExternalLink, Wallet, CheckCircle, AlertTriangle, CircleDashed, XCircle } from "lucide-react";
 import {
   fetchAuditFeed,
   fetchVerifyRecord,
-  fetchTransactionForRecord,
   fetchFundStatus,
+  explorerTxUrl,
   RECENT_RECORDS_LIMIT,
   type FundStatus,
   type VerifyRecordResult,
+  type VerifyStatus,
 } from "../api";
 import { useLanguage } from "../LanguageContext";
 
-const EXPLORER_BASE = "https://explorer.solana.com/tx";
+const STATUS_STYLE: Record<VerifyStatus, { label: string; hint: string; className: string; Icon: typeof CheckCircle }> = {
+  verified: { label: "Verified", hint: "The record matches the proof stored on Solana.", className: "text-emerald-700 bg-emerald-50 border-emerald-200", Icon: CheckCircle },
+  pending: { label: "Not yet certified", hint: "The record exists but has no on-chain proof yet.", className: "text-gray-600 bg-gray-50 border-gray-200", Icon: CircleDashed },
+  mismatch: { label: "Hash mismatch", hint: "The record no longer matches its on-chain proof. It may have been changed after certification.", className: "text-amber-800 bg-amber-50 border-amber-200", Icon: AlertTriangle },
+  untrusted: { label: "Unknown signer", hint: "The on-chain entry was written by a wallet that is not BailLens.", className: "text-red-700 bg-red-50 border-red-200", Icon: XCircle },
+  not_found: { label: "Not found", hint: "No record or on-chain entry with this ID.", className: "text-gray-600 bg-gray-50 border-gray-200", Icon: XCircle },
+  onchain_only: { label: "On chain (database offline)", hint: "An on-chain entry exists, but the record could not be checked against it right now.", className: "text-[#1a4480] bg-[#d9e8f6] border-[#aacdec]", Icon: CircleDashed },
+  invalid_id: { label: "Invalid ID", hint: "Record IDs look like MA-12650277.", className: "text-gray-600 bg-gray-50 border-gray-200", Icon: XCircle },
+};
 
-function explorerUrl(signature: string): string {
-  return `${EXPLORER_BASE}/${signature}?cluster=devnet`;
+function StatusBadge({ status }: { status: VerifyStatus }) {
+  const s = STATUS_STYLE[status] ?? STATUS_STYLE.not_found;
+  return (
+    <span title={s.hint} className={`inline-flex items-center gap-1 rounded-full border px-1.5 py-0.5 text-[11px] font-medium ${s.className}`}>
+      <s.Icon className="size-3" />
+      {s.label}
+    </span>
+  );
 }
 
-/** Sidebar entry: full verify result or placeholder when not on chain */
-type VerifiedEntry = Pick<VerifyRecordResult, "record_id"> & Partial<Pick<VerifyRecordResult, "signature" | "timestamp" | "authority">>;
-
-function FundStatRow({ label, value, muted }: { label: string; value: string | null; muted?: boolean }) {
-  const valueNode = value != null ? <span className={muted ? "text-gray-500" : "font-medium text-gray-900"}>{value}</span> : <span className="font-medium text-gray-900">—</span>;
+function RecordCard({ entry }: { entry: VerifyRecordResult }) {
   return (
-    <div className="flex justify-between gap-2">
-      <span className={muted ? "text-gray-500" : "text-gray-600"}>{label}</span>
-      {valueNode}
+    <div className="p-2 rounded border border-gray-200 hover:border-gray-300 transition-colors bg-gray-50/50">
+      <div className="flex items-center justify-between gap-1.5 mb-1">
+        <span className="text-xs font-medium text-gray-700 truncate">{entry.record_id}</span>
+        <StatusBadge status={entry.status} />
+      </div>
+      {entry.certified_at && (
+        <div className="flex items-center gap-1 text-xs text-gray-500 mb-1">
+          <Clock className="size-3" />
+          Certified {new Date(entry.certified_at).toLocaleString()}
+        </div>
+      )}
+      {entry.transaction ? (
+        <a
+          href={explorerTxUrl(entry.transaction)}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="flex items-center gap-1 text-xs text-[#005ea2] hover:text-[#1a4480]"
+          title={entry.transaction}
+        >
+          <code className="font-mono truncate">{entry.transaction}</code>
+          <ExternalLink className="size-3 shrink-0" />
+        </a>
+      ) : null}
+      {entry.mode === "merkle" && entry.batch_id && (
+        <p className="mt-0.5 text-[11px] text-gray-500" title="Certified together with other records under one Merkle root on Solana">
+          Batch {entry.batch_id}
+        </p>
+      )}
+      {!entry.transaction && entry.onchain_hash ? (
+        <p className="text-xs text-gray-500 truncate" title={entry.onchain_hash}>
+          Proof hash: <code className="font-mono">{entry.onchain_hash.slice(0, 16)}…</code>
+        </p>
+      ) : null}
+      {entry.status === "mismatch" && (
+        <p className="mt-1 text-[11px] text-amber-800">{STATUS_STYLE.mismatch.hint}</p>
+      )}
     </div>
   );
 }
 
 export function SolanaAuditFeed() {
   const { t } = useLanguage();
-  const [verified, setVerified] = useState<VerifiedEntry[]>([]);
+  const [records, setRecords] = useState<VerifyRecordResult[]>([]);
+  const [feedState, setFeedState] = useState<"loading" | "ready" | "unavailable">("loading");
   const [fundStatus, setFundStatus] = useState<FundStatus | null>(null);
-  const [loading, setLoading] = useState(true);
   const [verifyId, setVerifyId] = useState("");
-  const [verifyResult, setVerifyResult] = useState<VerifiedEntry | null>(null);
+  const [verifyResult, setVerifyResult] = useState<VerifyRecordResult | null>(null);
   const [verifyLoading, setVerifyLoading] = useState(false);
   const [verifyError, setVerifyError] = useState<string | null>(null);
 
   useEffect(() => {
     let cancelled = false;
-    setLoading(true);
-    
-    fetchAuditFeed(RECENT_RECORDS_LIMIT)
-      .then((records) => {
-        if (!cancelled) setVerified(records);
-      })
-      .catch(() => {
-        if (!cancelled) setVerified([]);
-      })
-      .finally(() => {
-        if (!cancelled) setLoading(false);
-      });
-
+    // The fund feature is optional; its card only shows when the server has it turned on.
     fetchFundStatus()
-      .then((fund) => {
-        if (!cancelled) setFundStatus(fund);
+      .then((f) => !cancelled && setFundStatus(f))
+      .catch(() => !cancelled && setFundStatus(null));
+
+    fetchAuditFeed(RECENT_RECORDS_LIMIT)
+      .then((records) => Promise.all(records.map((r) => fetchVerifyRecord(r.record_id).catch(() => null))))
+      .then((results) => {
+        if (cancelled) return;
+        setRecords(results.filter((r): r is VerifyRecordResult => r !== null));
+        setFeedState("ready");
       })
-      .catch(() => {
-        if (!cancelled) setFundStatus({ available: false });
-      });
-      
+      .catch(() => !cancelled && setFeedState("unavailable"));
     return () => {
       cancelled = true;
     };
   }, []);
 
   const handleVerify = async () => {
-    const id = verifyId.trim();
+    const id = verifyId.trim().toUpperCase();
     if (!id) return;
-    
     setVerifyLoading(true);
     setVerifyError(null);
     setVerifyResult(null);
-    
     try {
-      // Get on-chain verification data (hash, timestamp, authority)
-      const verifyData = await fetchVerifyRecord(id);
-      
-      // Try to get the actual transaction signature from MongoDB
-      let transactionSignature = "";
-      let usedFallback = false;
-      
-      try {
-        const txData = await fetchTransactionForRecord(id);
-        transactionSignature = txData.transaction; // This is the REAL Solana transaction signature
-        console.log("Got real transaction for", id, ":", transactionSignature);
-      } catch {
-        usedFallback = true;
-      }
-
-      // Use tx signature when available, otherwise verify hash/signature so Explorer link still shows
-      const displaySignature = transactionSignature || verifyData.signature;
-
-      setVerifyResult({
-        record_id: verifyData.record_id,
-        signature: displaySignature,
-        timestamp: verifyData.timestamp,
-        authority: verifyData.authority,
-      });
-      
-      // Show warning if using fallback
-      if (usedFallback) {
-        console.warn("Showing hash instead of transaction - check MongoDB for solana_tx field");
-      }
-      
-      setVerifyId("");
+      setVerifyResult(await fetchVerifyRecord(id));
     } catch (e) {
-      setVerifyError(e instanceof Error ? e.message : "Verify failed");
+      setVerifyError(e instanceof Error ? e.message : "Verification failed");
     } finally {
       setVerifyLoading(false);
     }
   };
 
   return (
-    <div className="flex w-full flex-col gap-3 lg:w-72 lg:shrink-0">
-      {/* Fund status card */}
-      <div className="bg-white rounded-sm border border-gray-300 shadow-sm overflow-hidden">
-        <div className="border-b border-gray-300 px-3 py-2.5 flex items-center gap-2">
-          <Wallet className="size-4 text-gray-900" />
-          <h3 className="text-sm font-semibold text-gray-900 tracking-tight">
-            Fund Status
-          </h3>
+    <div className="w-72 shrink-0 flex flex-col gap-3">
+      {fundStatus && (
+        <div className="bg-white rounded-sm border border-gray-300 shadow-sm overflow-hidden">
+          <div className="border-b border-gray-300 px-3 py-2.5 flex items-center gap-2">
+            <Wallet className="size-4 text-gray-900" />
+            <h3 className="text-sm font-semibold text-gray-900 tracking-tight">Bail fund (devnet test)</h3>
+          </div>
+          <div className="px-3 py-2.5 text-sm space-y-1.5">
+            <div className="flex justify-between"><span className="text-gray-600">Balance</span><span className="font-medium">{fundStatus.balance_sol ?? "—"} SOL</span></div>
+            <div className="flex justify-between"><span className="text-gray-600">Cases funded</span><span className="font-medium">{fundStatus.cases_funded ?? "—"}</span></div>
+          </div>
         </div>
-        <div className="px-3 py-2.5 text-sm">
-          {fundStatus == null ? (
-            <p className="text-gray-500">Loading…</p>
-          ) : fundStatus.available === false ? (
-            <p className="text-gray-500">{t("fund_unavailable")}</p>
-          ) : (
-            <div className="space-y-1.5">
-              <FundStatRow label="Balance" value={fundStatus.balance_sol != null ? `${fundStatus.balance_sol} SOL` : null} />
-              <FundStatRow label="Cases funded" value={fundStatus.cases_funded != null ? String(fundStatus.cases_funded) : null} />
-              {fundStatus.total_contributed != null && (
-                <FundStatRow label="Contributed" value={`${fundStatus.total_contributed} SOL`} muted />
-              )}
-              {fundStatus.total_disbursed != null && (
-                <FundStatRow label="Disbursed" value={`${fundStatus.total_disbursed} SOL`} muted />
-              )}
-            </div>
-          )}
-        </div>
-      </div>
+      )}
 
-      {/* Last 10 verified records */}
       <div className="bg-white rounded-sm border border-gray-300 shadow-sm h-full flex flex-col min-w-0">
         <div className="border-b border-gray-300 px-3 py-2.5">
           <div className="flex items-center gap-2">
             <Shield className="size-4 text-gray-900" />
-            <h3 className="text-sm font-semibold text-gray-900 tracking-tight">
-              {t("solana_auditFeed")}
-            </h3>
+            <h3 className="text-sm font-semibold text-gray-900 tracking-tight">{t("solana_auditFeed")}</h3>
           </div>
           <p className="text-xs text-gray-500 leading-snug mt-1">
-            {t("audit_last10")}
+            Recently certified records, each checked against its on-chain proof just now.
           </p>
         </div>
         <div className="flex-1 overflow-y-auto px-3 py-2 min-h-0" style={{ minHeight: 200 }}>
-          {loading ? (
-            <p className="text-xs text-gray-500 py-2">Loading…</p>
-          ) : verified.length === 0 ? (
-            <p className="text-xs text-gray-500 py-2">No record IDs from data</p>
+          {feedState === "loading" ? (
+            <div className="space-y-2">
+              {[0, 1, 2].map((i) => (
+                <div key={i} className="h-14 rounded border border-gray-100 bg-gray-50 animate-pulse" />
+              ))}
+            </div>
+          ) : feedState === "unavailable" ? (
+            <p className="text-xs text-gray-500 py-2">The audit service is unavailable right now.</p>
+          ) : records.length === 0 ? (
+            <p className="text-xs text-gray-500 py-2">No certified records to show yet.</p>
           ) : (
             <div className="space-y-2">
-              {verified.slice(0, RECENT_RECORDS_LIMIT).map((entry) => (
-                <div
-                  key={entry.record_id}
-                  className="p-2 rounded border border-gray-200 hover:border-gray-300 transition-colors bg-gray-50/50"
-                >
-                  <div className="flex items-center justify-between gap-1.5 mb-1">
-                    <span className="text-xs font-medium text-gray-700 truncate">
-                      {entry.record_id}
-                    </span>
-                    {entry.signature ? (
-                      <a
-                        href={explorerUrl(entry.signature)}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="shrink-0 text-blue-600 hover:text-blue-700 flex items-center gap-0.5"
-                        title="View on Solana Explorer"
-                      >
-                        <ExternalLink className="size-3" />
-                      </a>
-                    ) : (
-                      <span className="text-xs text-amber-600 shrink-0">Not on chain</span>
-                    )}
-                  </div>
-                  {entry.timestamp && (
-                    <div className="flex items-center gap-1 text-xs text-gray-500 mb-1">
-                      <Clock className="size-3" />
-                      {entry.timestamp}
-                    </div>
-                  )}
-                  {entry.signature ? (
-                    <code 
-                      className="text-xs text-gray-600 font-mono bg-white px-2 py-1 rounded border border-gray-200 block truncate" 
-                      title={entry.signature}
-                    >
-                      {entry.signature}
-                    </code>
-                  ) : (
-                    <p className="text-xs text-gray-400">Use “Verify on Blockchain” below to check</p>
-                  )}
-                </div>
-              ))}
+              <AnimatePresence initial={true}>
+                {records.map((entry, i) => (
+                  <motion.div
+                    key={entry.record_id}
+                    initial={{ opacity: 0, x: 8 }}
+                    animate={{ opacity: 1, x: 0 }}
+                    transition={{ delay: i * 0.04, duration: 0.25 }}
+                  >
+                    <RecordCard entry={entry} />
+                  </motion.div>
+                ))}
+              </AnimatePresence>
             </div>
           )}
         </div>
       </div>
 
-      {/* Verify on Blockchain */}
       <div className="bg-white rounded-sm border border-gray-300 shadow-sm overflow-hidden">
         <div className="border-b border-gray-300 px-3 py-2.5 flex items-center gap-2">
           <CheckCircle className="size-4 text-gray-900" />
-          <h3 className="text-sm font-semibold text-gray-900 tracking-tight">
-            Verify on Blockchain
-          </h3>
+          <h3 className="text-sm font-semibold text-gray-900 tracking-tight">Verify a record</h3>
         </div>
         <div className="px-3 py-2.5 space-y-2">
           <input
             type="text"
-            placeholder="Record ID (e.g. MA-12650277)"
+            placeholder="Record ID (e.g. MA-12650277 or NY-...)"
             value={verifyId}
             onChange={(e) => setVerifyId(e.target.value)}
             onKeyDown={(e) => e.key === "Enter" && handleVerify()}
@@ -234,42 +195,21 @@ export function SolanaAuditFeed() {
             disabled={verifyLoading || !verifyId.trim()}
             className="w-full py-1.5 text-sm font-medium bg-gray-900 text-white rounded hover:bg-gray-800 disabled:opacity-50 disabled:pointer-events-none"
           >
-            {verifyLoading ? "…" : t("solana_verify")}
+            {verifyLoading ? "Checking…" : t("solana_verify")}
           </button>
-          {verifyError && (
-            <p className="text-xs text-red-600">{verifyError}</p>
-          )}
-          {verifyResult && (
-            <div className="rounded border border-gray-200 bg-gray-50 p-2 text-xs">
-              <div className="flex items-center justify-between gap-1 mb-1">
-                <span className="font-medium text-gray-700">{verifyResult.record_id}</span>
-                {verifyResult.signature && (
-                  <a
-                    href={explorerUrl(verifyResult.signature)}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="text-blue-600 hover:text-blue-700 flex items-center gap-0.5"
-                  >
-                    Explorer <ExternalLink className="size-3" />
-                  </a>
-                )}
-              </div>
-              {verifyResult.timestamp && (
-                <div className="text-gray-500 mb-1">
-                  <Clock className="size-3 inline mr-1" />
-                  {verifyResult.timestamp}
-                </div>
-              )}
-              {verifyResult.signature && (
-                <code 
-                  className="block truncate text-gray-600 font-mono" 
-                  title={verifyResult.signature}
-                >
-                  {verifyResult.signature}
-                </code>
-              )}
-            </div>
-          )}
+          {verifyError && <p className="text-xs text-red-600">{verifyError}</p>}
+          <AnimatePresence>
+            {verifyResult && (
+              <motion.div initial={{ opacity: 0, y: 4 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }}>
+                <RecordCard entry={verifyResult} />
+                <p className="mt-1.5 text-[11px] leading-snug text-gray-500">
+                  {STATUS_STYLE[verifyResult.status]?.hint}
+                  {verifyResult.mode === "merkle" && " This record was certified in a batch: its hash plus its Merkle proof rebuild the root stored on Solana."}{" "}
+                  A proof shows the record has not changed since it was certified. It cannot show the original court record was correct.
+                </p>
+              </motion.div>
+            )}
+          </AnimatePresence>
         </div>
       </div>
     </div>

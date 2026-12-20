@@ -2,7 +2,9 @@
 
 > **Immutable bail record accountability on Solana — built for Massachusetts, designed for everywhere.**
 
-Court records get altered. Judges set wildly different bail for identical charges with no standardized data on their own patterns and no structured way to self-correct. BailLens fixes the accountability layer that was never built — certifying every bail decision permanently on Solana so tampering is instantly provable, giving judges a mirror to their own patterns, and giving defendants the tools to actually understand their rights.
+Judges can set very different bail for the same charge, and there is no standard public view of those patterns or any public way to check that a court record has not been changed. BailLens is a prototype that analyzes Massachusetts bail data, shows how bail compares across courts, judges and charges, and certifies records on Solana so any later change to a certified record can be detected.
+
+> **Status:** hackathon prototype (CivicHacks 2026). Runs on Solana **devnet**. Not all records are certified yet, and the smart contract has not been audited.
 
 ---
 
@@ -43,55 +45,54 @@ BailLens addresses all three.
 
 ## What BailLens Does
 
-BailLens ingests real Massachusetts court records and creates a permanent, tamper-proof audit trail on the Solana blockchain. Every bail decision gets cryptographically hashed and logged on-chain automatically. If anyone alters a court record after certification, the hash mismatch is instant, public, and permanent proof.
+BailLens loads Massachusetts court records, computes bail statistics, and writes a SHA-256 hash of each record to Solana. If a certified record is later changed, recomputing its hash no longer matches the on-chain value, and the site shows it as a mismatch.
 
-On top of that foundation, BailLens builds five layers of accountability:
+A proof shows that a record has not changed since it was certified. It cannot show that the original court record was correct.
 
-1. A **public dashboard** so anyone can see bail patterns across districts, judges, and charge types
-2. A **private judge dashboard** so judges can benchmark their own decisions against peers
-3. A **Solana audit feed** with live blockchain certification and clickable Solana Explorer links
-4. An **AI assistant with voice** so anyone can ask questions about bail data and get spoken answers
-5. An **AI defender brief generator** so public defenders can build disparity arguments in seconds
+What it has today:
+
+1. A **public dashboard** with bail patterns by county, Boston court area, judge and charge category
+2. A **judge comparison** view (public) and a **judge dashboard** view
+3. A **Solana audit feed** that checks recent records against their on-chain proofs
+4. An **AI assistant with voice** that answers questions from computed statistics
+5. **AI briefs** that explain one judge and charge comparison in plain language
 
 ---
 
 ## Features
 
 ### Public Dashboard
-- Boston neighborhood bail heatmap — median bail by district, geographically rendered
-- Statewide MA district view — compare bail patterns across the entire state
-- Median bail by county and charge type — grid view exposing cross-county inconsistency
-- Bail distribution graph and time-release trend charts
-- Key stats: median bail, mean bail, highest-frequency offense types
-- Judge lookup — select any judge, review their full case history and bail amounts
+- Median bond by county and by Boston Municipal Court division (grouped by the court that heard the case, not where people live)
+- Grid of median bond by location and charge category, with the case count in every cell
+- Bond distribution chart, overall and by charge category
+- Key numbers: total cases, cases with a recorded bond, median and mean bond, median cash bail, most common charge
+- Every number says where it came from (live database or CSV snapshot) and the date the data runs through
+
+### Statistical rules
+- Cases without a recorded bond are left out of bond figures, never counted as $0
+- An area or cell needs at least 10 cases to show a median (`MIN_CASES_FOR_MEDIAN`)
+- A judge is compared on a charge only with at least 10 of their own cases and 10 from other judges (`MIN_CASES_FOR_COMPARISON`)
+- Flagged comparisons are "patterns worth a closer look", not findings of bias
 
 ### Solana Audit Feed
-- Real-time blockchain certification of all bail decisions and court records
-- Every transaction hash is a clickable link to Solana Explorer — independently verifiable by anyone, no trust in BailLens required
-- Automated sync pipeline — new records are certified on-chain without manual intervention
-- Civic credential tokens minted on Solana for community members, defenders, and judges who engage with the system
+- Shows recently certified records with a live status: verified, not yet certified, hash mismatch, or unknown signer
+- Explorer links point to the real certification transaction
+- Anyone can verify a record by its ID (for example `MA-12650277` or `NY-<case id>`)
+- A background worker certifies new and changed records in batches (`blockchain/server.js`)
 
-### Judge Dashboard (Private)
-- Secure judge login
-- Peer benchmarking — see your bail decisions compared to the court average for equivalent charges
-- Framed as professional development, not surveillance — comparative data is only visible to the judge themselves
-- Judge access to this data is itself recorded immutably on-chain
+### Judge Dashboard
+- Compares one judge's median bond per charge with other judges, with case counts
+- Note: there is no real login yet. The judge view is opened by choosing a name, so treat it as public.
 
-### Community Bail Fund
-- Smart contract deployed on Solana
-- Every contribution and disbursement is publicly traceable on-chain
-- No black box — donors, advocates, and defendants can verify fund flows independently
+### Experimental (off by default, devnet only)
+- Community bail fund smart contract (contribute and disburse)
+- Credential NFTs (Metaplex)
+- Extra on-chain logs: case events, bail outcomes, defender caseload, misconduct reports
 
 ### AI Assistant with Voice
-- Powered by Gemini (Q&A) and ElevenLabs (voice output)
-- Answers questions about bail data, court patterns, and specific judges
-- Reads responses aloud via ElevenLabs for a more accessible experience
-- Does not give legal advice — scoped to data and system questions
-
-### AI Defender Brief Generator
-- Select a case, get a disparity argument in seconds
-- Gemini compares the assigned bail to similar charges in the same jurisdiction
-- Gives public defenders a data-driven starting point without hours of manual research
+- Gemini answers questions using only statistics computed from the data; ElevenLabs reads answers aloud
+- Does not give legal advice and does not call any judge biased
+- Rate limited per IP
 
 ---
 
@@ -99,57 +100,47 @@ On top of that foundation, BailLens builds five layers of accountability:
 
 | Layer | Technology |
 |---|---|
-| **Frontend** | React, Mapbox, Chart.js |
-| **Backend** | Python (data pipeline), Node.js |
-| **Blockchain** | Solana, Anchor framework |
-| **AI** | Google Gemini |
-| **Voice** | ElevenLabs |
-| **Cloud** | Vultr |
-| **Data Source** | Civera (MA court records) |
+| **Frontend** | React, Vite, Tailwind, Recharts, Motion |
+| **API** | Python, FastAPI, pandas, pymongo |
+| **Certification worker** | Node.js, Express, Anchor client, Mongoose |
+| **Blockchain** | Solana (devnet), Anchor program `baillens` |
+| **Database** | MongoDB Atlas |
+| **AI / Voice** | Google Gemini, ElevenLabs |
+| **Data source** | Civera (MA court records) |
 
 ---
 
 ## Architecture
 
 ```
-┌─────────────────────────────────────────────────────┐
-│                   Data Pipeline                      │
-│  Civera Court Records → Python Normalization         │
-│  → SHA-256 Hash → Solana On-Chain Certification      │
-│  → Hash Registry (idempotency / dedup check)         │
-└──────────────────────┬──────────────────────────────┘
-                       │
-          ┌────────────┴────────────┐
-          │                         │
-┌─────────▼──────────┐   ┌─────────▼──────────┐
-│   Public Dashboard  │   │   Judge Dashboard   │
-│   React + Mapbox    │   │   Private Login     │
-│   Chart.js          │   │   Peer Benchmarking │
-│   Solana Audit Feed │   │   On-chain Access   │
-└─────────┬──────────┘   │   Log               │
-          │               └────────────────────┘
-          │
-┌─────────▼──────────────────────────────────────┐
-│              AI & Voice Layer                   │
-│  Gemini → AI Assistant + Defender Brief Gen     │
-│  ElevenLabs → Voice output in AI chat           │
-└─────────────────────────────────────────────────┘
-          │
-┌─────────▼──────────┐
-│   Solana Blockchain │
-│   Record Hashes     │
-│   Bail Fund SC      │
-│   Civic Tokens      │
-└─────────────────────┘
+MongoDB "cases"  ──change stream + catch-up──▶  blockchain/ worker
+      │                                          │  canonical hash (v1)
+      │                                          ▼
+      │                                   Solana program "baillens"
+      │                                   (one audit entry per record)
+      ▼
+FastAPI backend  ──read-only proxy──▶  worker /verify, /tx
+      │   (falls back to backend/query_result_cleaned.csv if MongoDB is down)
+      ▼
+React frontend
 ```
 
-All services deployed on **Vultr** with continuous automated sync.
+The same hash recipe exists in `blockchain/lib/recordHash.js` and `backend/app/record_hash.py`. Tests check that both give identical results.
 
 ---
 
 ## Data
 
-**Source:** 5,871 real Massachusetts court records from [Civera](https://www.civera.com)
+**Sources:**
+
+| State | Source | Status |
+|---|---|---|
+| MA | 5,871 Massachusetts court records from [Civera](https://www.civera.com) | Loaded |
+| NY | NY Unified Court System pretrial release data (official, de-identified CSVs), `backend/pipeline/collect_ny.py` | Ready to load |
+| PA | Unified Judicial System. The public portal has no documented API, so the collector is off until AOPC approves a data request ([Requests for court data](https://www.pacourts.us/page/1624)) | Waiting on permission |
+| NJ | Not included. The only files found were sample reports, and the courts site bans automated access | Excluded |
+
+Every record has a `record_id` that starts with its state (`MA-12650277`, `NY-…`, `PA-…`), so IDs from different states can never collide and nothing is renumbered when data is reloaded.
 
 **Fields available:**
 - Defendant name
@@ -172,139 +163,107 @@ All services deployed on **Vultr** with continuous automated sync.
 ## Getting Started
 
 ### Prerequisites
+- Node.js 20+, Python 3.10+
+- Solana CLI and Anchor (only to build or deploy the program)
+- A MongoDB connection string, a Gemini API key, and optionally an ElevenLabs key
 
-- Node.js v18+
-- Python 3.10+
-- Solana CLI
-- Anchor CLI
-- A Vultr account (for deployment)
-- Gemini API key
-- ElevenLabs API key
-
-### Installation
+### Run it
 
 ```bash
-# Clone the repo
-git clone https://github.com/your-org/baillens.git
-cd baillens
-
-# Install frontend dependencies
-cd frontend
-npm install
-
-# Install backend dependencies
-cd ../backend
+# 1. API (falls back to the CSV snapshot if MONGODB_URI is not set)
+cd backend
+cp .env.example .env        # fill it in
 pip install -r requirements.txt
+uvicorn app.main:app --reload --port 8000
 
-# Install Solana program dependencies
-cd ../solana
-npm install
-```
-
-### Running Locally
-
-```bash
-# Start the frontend
+# 2. Frontend (proxies /api to localhost:8000)
 cd frontend
+npm install
 npm run dev
 
-# Start the backend API
+# 3. Certification worker (optional)
+cd blockchain
+cp .env.example .env        # fill it in, including BLOCKCHAIN_API_KEY
+npm install
+anchor build                # creates target/idl/baillens.json
+npm start                   # serves /verify and /tx, watches MongoDB
+npm run sync                # one-off: certify everything still pending
+npm run check               # status counts plus an on-chain spot check
+npm run test:unit           # hash and sync tests (no network needed)
+
+# 4. Data ingestion (see backend/ingest/README.md)
 cd backend
-python main.py
-
-# Run the blockchain sync pipeline
-python pipeline/sync.py
-
-# Deploy Solana program (localnet)
-cd solana
-anchor build
-anchor deploy
+python -m ingest run civera_csv --dry-run   # check new exports in ingest_data/inbox
+python -m ingest run civera_csv             # load them; the worker then certifies them
+python pipeline/collect_ny.py               # download the official NY pretrial extract
+python pipeline/load_mongo.py --dry-run     # tag MA rows, validate NY rows, change nothing
+python pipeline/load_mongo.py --states NY   # load NY through the same pipeline
 ```
 
 ---
 
 ## Environment Variables
 
-Create a `.env` file in both `frontend/` and `backend/` directories.
+Every secret lives in a `.env` file that is git-ignored. Copy the matching `.env.example`:
 
-**Backend `.env`:**
-```
-GEMINI_API_KEY=your_gemini_key
-ELEVENLABS_API_KEY=your_elevenlabs_key
-SOLANA_RPC_URL=https://api.mainnet-beta.solana.com
-SOLANA_KEYPAIR_PATH=./keypair.json
-DATABASE_URL=your_db_url
-```
+- `backend/.env.example`: MongoDB, Gemini, ElevenLabs, the audit server URL and the statistics thresholds
+- `blockchain/.env.example`: MongoDB, Solana RPC and keypair path, program ID, `BLOCKCHAIN_API_KEY`, and the batch settings `SYNC_MODE`, `MERKLE_BATCH_SIZE`, `BATCH_FLUSH_SECONDS`
+- `frontend/.env.example`: optional API URL and Solana cluster for Explorer links
 
-**Frontend `.env`:**
-```
-VITE_MAPBOX_TOKEN=your_mapbox_token
-VITE_API_BASE_URL=http://localhost:8000
-VITE_SOLANA_NETWORK=mainnet-beta
-```
+Never commit a real connection string or key. If one was ever committed, change it at the provider; deleting it from the code is not enough.
 
 ---
 
 ## Project Structure
 
 ```
-baillens/
-├── frontend/               # React app
-│   ├── src/
-│   │   ├── components/
-│   │   │   ├── Dashboard/      # Public heatmaps, charts, stats
-│   │   │   ├── JudgeLookup/    # Judge case history view
-│   │   │   ├── AuditFeed/      # Live Solana audit feed
-│   │   │   ├── Assistant/      # AI chat with voice output
-│   │   │   └── JudgePortal/    # Private judge dashboard
-│   │   └── pages/
-├── backend/                # Python API + data pipeline
-│   ├── api/                # FastAPI routes
-│   ├── pipeline/
-│   │   ├── ingest.py       # Civera record normalization
-│   │   ├── hash.py         # SHA-256 hashing logic
-│   │   └── sync.py         # Automated Solana sync
-│   ├── ai/
-│   │   ├── assistant.py    # Gemini AI chat
-│   │   └── brief.py        # Defender brief generator
-│   └── voice/
-│       └── elevenlabs.py   # Voice output for AI assistant
-├── solana/                 # Anchor smart contracts
-│   ├── programs/
-│   │   ├── bail_audit/     # Record hash certification
-│   │   ├── bail_fund/      # Community bail fund SC
-│   │   └── civic_token/    # Credential token minting
-│   └── tests/
-└── data/                   # Processed court records (anonymized)
+backend/
+  app/main.py                 FastAPI app
+  app/routes/                 analytics, blockchain (read-only proxy), chat, tts
+  app/services/stats.py       judge comparisons and pattern rules (shared by DB and CSV)
+  app/services/aggregations.py  MongoDB queries
+  app/services/csv_heatmap.py   CSV snapshot fallback and map data
+  app/record_hash.py          canonical record hash (Python)
+  ingest/                     crawler: sources, validation, versioning, run reports
+  tests/                      ingestion tests
+blockchain/
+  programs/baillens/          Anchor program
+  lib/recordHash.js           canonical record hash (JavaScript)
+  lib/sync.js                 certify one record safely (idempotent)
+  lib/merkle.js, lib/batch.js Merkle batch certification (one transaction per batch)
+  lib/watcher.js              MongoDB change stream with resume token and catch-up
+  server.js                   audit server: /verify, /tx, protected /log-record
+  syncToSolana.js, checkSync.js
+  test/                       unit tests
+frontend/src/app/             React app
 ```
 
 ---
 
 ## Solana Integration
 
-### Why Solana — not just hype
+### Why a blockchain
 
-The blockchain layer exists for one specific reason: **to make retroactive tampering of bail records mathematically impossible.**
+To make later changes to certified records **detectable** by anyone, without trusting BailLens. Each record's canonical fields are hashed with SHA-256 and the hash is stored on Solana. To check a record, recompute its hash and compare it with the on-chain value, or use `/verify/<record id>`.
 
-Every bail decision in the dataset is hashed (SHA-256) and written permanently on-chain. If a court record is modified after certification — even a single character — the hash mismatch is instant, public, and permanent proof. No one needs to trust BailLens. Anyone can verify a record's integrity by recomputing the hash and checking it against the on-chain value via Solana Explorer.
+### What is hashed
 
-Solana was chosen for speed, low transaction cost, and a mature developer ecosystem via Anchor.
+Version 1 hashes: record ID, case number, court division, judge, charge, bond and cash (in cents; missing stays missing), filing date, bail date and case status. The defendant's name is not included. Records certified during the hackathon used an older recipe (version 0); they still verify, and new records always use version 1.
 
-### On-chain components
+### Merkle batches (default)
 
-| Program | Purpose |
-|---|---|
-| `bail_audit` | Stores SHA-256 hashes of certified bail records |
-| `bail_fund` | Community bail fund — all contributions and disbursements publicly traceable |
-| `civic_token` | Mints participation credentials for judges, defenders, and community members |
+Writing one Solana account per record costs rent for every case. Instead the worker groups pending records into a batch (up to 4,096), builds a Merkle tree of their hashes and writes only the root, using the same `log_record` instruction with the batch ID. Each record keeps its proof in MongoDB. To verify, recompute the record hash, walk the proof up to the root and compare with the root on chain. Leaves and inner nodes use different prefixes so a node can't pass as a record.
 
-### Hash registry
+No contract change or redeploy is needed. Records certified one by one earlier still verify. A new version of a record (a court correction) is certified again in the next batch and the old proof is kept in `solana_history`. A change without a new version shows as a mismatch, which is the point. Set `SYNC_MODE=single` for the old one account per record behaviour.
 
-A local hash registry prevents duplicate on-chain submissions. Before any record is submitted, the pipeline checks whether that hash has already been certified. This ensures idempotency across sync runs and keeps the on-chain record clean.
+### Program
 
-### Audit feed
+One Anchor program, `baillens`, holds the audit entries (one per record ID) plus the experimental fund and logging instructions. Credential NFTs use Metaplex, not this program.
 
-The frontend audit feed polls for new on-chain certifications in real time. Every entry displays the record hash, timestamp, and a direct link to the transaction on **Solana Explorer** — so the verification step is one click, not a technical exercise.
+### Known limits (planned contract changes)
+- Any wallet can create an audit entry; the server only trusts entries written by the BailLens wallet
+- In single mode there is one entry per record, so a corrected record shows as a mismatch (batch mode handles versions)
+- The bail fund has not been audited and must stay on devnet
 
 ---
 
@@ -315,7 +274,7 @@ Used for two distinct tasks:
 
 **AI assistant** — answers questions about Massachusetts bail data, court patterns, and specific judges. Explicitly does not give legal advice — scoped to data and system questions.
 
-**Defender brief generator** — given a case, generates a disparity argument by comparing the assigned bail to similar charges in the same jurisdiction. Produces a structured argument in seconds, which the defender reviews, edits, and decides whether to use.
+**Comparison briefs**: for one judge and charge, explains in plain language how that judge's median bond compares with other judges, using numbers the server computes. Only available when both sides have enough cases.
 
 ### ElevenLabs
 Reads the AI assistant's responses aloud using natural voice synthesis. When the assistant answers a question in the chat, ElevenLabs voices the response — making the tool more accessible to users who find dense text difficult to parse, and creating a more natural interaction experience.
@@ -328,9 +287,9 @@ Reads the AI assistant's responses aloud using natural voice synthesis. When the
 
 BailLens does not make decisions — it surfaces data. Geographic or judge-level disparity in the data does not constitute proof of individual bias. Without race and ethnicity data, direct claims about racial disparity cannot be supported by this dataset. Every visualization is labeled with its source and scope.
 
-### Judge dashboard design
+### Judge comparisons
 
-Comparative data in the judge dashboard is private to each individual judge. No judge's benchmarking data is publicly visible. The design intent is professional self-reflection — not public ranking, naming, or shaming.
+Judge comparisons are currently public: anyone can choose a judge on the main page. Comparisons only appear with enough cases, always show the case counts, and are labeled as patterns worth a closer look rather than evidence of bias. A real login for a private judge view is planned.
 
 ### AI transparency
 
@@ -338,7 +297,7 @@ The assistant and brief generator are explicitly scoped tools. Both tell users w
 
 ### Data privacy
 
-All court record data is from the public legal record. No personal data is collected from platform users. The Solana layer stores cryptographic hashes only — not personally identifiable content. There is no user account system for the public dashboard or AI assistant.
+Court record data comes from the public legal record, but the raw CSV in this repo includes defendant names, so it should be replaced with a redacted version before wider release. No personal data is collected from site visitors. The Solana layer stores hashes only, and the hash does not include the defendant's name.
 
 ---
 

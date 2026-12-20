@@ -16,7 +16,19 @@ function analyticsQuery(dateRange: string, state = "MA", crime?: string | null) 
   return params.toString();
 }
 
-export async function fetchSummary(dateRange: string, state = "MA", crime?: string | null) {
+export interface Summary {
+  state?: string;
+  total_cases: number;
+  cases_with_bond: number;
+  median_bond: number | null;
+  mean_bond: number | null;
+  median_cash: number | null;
+  most_common_charge: string;
+  data_through: string | null;
+  source: "database" | "csv_snapshot" | "unavailable";
+}
+
+export async function fetchSummary(dateRange: string, state = "MA", crime?: string | null): Promise<Summary> {
   return request(`/analytics/summary?${analyticsQuery(dateRange, state, crime)}`);
 }
 
@@ -27,7 +39,7 @@ export async function fetchDistribution(dateRange: string, state = "MA", crime?:
 export interface DistributionByCategoryEntry {
   category: string;
   count: number;
-  medianBail?: number;
+  medianBail?: number | null; // null when fewer than the minimum number of cases
   histogram: { range: string; count: number }[];
 }
 
@@ -48,8 +60,10 @@ export async function fetchCategories(): Promise<string[]> {
 export interface GridCell {
   location: string;
   category: string;
-  medianBail: number;
+  medianBail: number | null; // null when fewer than minCases
   count: number;
+  cases?: number;
+  enoughData?: boolean;
 }
 
 export interface GridResponse {
@@ -57,6 +71,8 @@ export interface GridResponse {
   locations: string[];
   categories: string[];
   cells: GridCell[];
+  minCases?: number;
+  source?: string;
 }
 
 export async function fetchGrid(dateRange: string, state = "MA", crime?: string | null): Promise<GridResponse> {
@@ -66,6 +82,8 @@ export async function fetchGrid(dateRange: string, state = "MA", crime?: string 
     locations: Array.isArray(data?.locations) ? data.locations : [],
     categories: Array.isArray(data?.categories) ? data.categories : [],
     cells: Array.isArray(data?.cells) ? data.cells : [],
+    minCases: data?.minCases,
+    source: data?.source,
   };
 }
 
@@ -73,25 +91,60 @@ export async function fetchJudges(state = "MA", dateRange = "all", crime?: strin
   return request(`/analytics/judges?${analyticsQuery(dateRange, state, crime)}`);
 }
 
+export interface ChargeComparison {
+  category: string;
+  your: number | null;
+  peers: number | null;
+  courtAvg: number | null;
+  yourCount: number;
+  peerCount: number;
+  enoughData: boolean;
+}
+
+export interface JudgeStats {
+  judge: string;
+  bailComparison: ChargeComparison[];
+  trendData: { label: string; your: number | null; peers: number | null; yourCount?: number }[];
+  minCases?: number;
+  source?: string;
+}
+
 export async function fetchJudgeStats(
   judge: string,
   dateRange: string = "all",
   state = "MA",
   crime?: string | null,
-) {
+): Promise<JudgeStats> {
   return request(
     `/analytics/judge-stats?judge=${encodeURIComponent(judge)}&${analyticsQuery(dateRange, state, crime)}`
   );
 }
 
-export async function fetchHeatmap(dateRange: string, state = "MA", crime?: string | null) {
+export interface AreaMedian {
+  name: string;
+  medianBail: number | null; // null when fewer than minCases
+  cases: number;
+  enoughData: boolean;
+}
+
+export interface HeatmapData {
+  state?: string;
+  massachusetts: AreaMedian[];
+  boston: AreaMedian[];
+  counties?: AreaMedian[];
+  minCases?: number;
+  data_through?: string | null;
+  source?: string;
+}
+
+export async function fetchHeatmap(dateRange: string, state = "MA", crime?: string | null): Promise<HeatmapData> {
   return request(`/analytics/heatmap?${analyticsQuery(dateRange, state, crime)}`);
 }
 
 export interface StateSummary {
   state: string;
   total_cases: number;
-  median_bond: number;
+  median_bond: number | null;
 }
 
 export async function fetchStateSummaries(dateRange: string): Promise<StateSummary[]> {
@@ -142,112 +195,100 @@ export async function fetchChat(
   });
 }
 
+/** AI explanation of one judge and charge. The server computes every number itself. */
 export async function fetchOutlierBrief(
   judge: string,
-  crime: string,
-  judge_median: number,
-  court_median: number,
-  language?: string
-): Promise<{ ai_summary: string; ratio: number | string }> {
-  const q = new URLSearchParams({
-    judge,
-    crime,
-    judge_median: String(judge_median),
-    court_median: String(court_median),
-    language: language || "en",
-  });
+  charge: string,
+  language?: string,
+  state = "MA",
+): Promise<{ ai_summary: string; ratio: number | null; judge_cases: number; peer_cases: number }> {
+  const q = new URLSearchParams({ judge, charge, language: language || "en", state });
   return request(`/analytics/outlier-brief?${q}`);
 }
 
-export async function fetchOutliers(): Promise<
-  { judge: string; crime_committed: string; judge_median: number; court_median: number; status: string }[]
-> {
+export interface JudgePattern {
+  judge: string;
+  charge: string;
+  judge_median: number;
+  peer_median: number;
+  ratio: number;
+  judge_cases: number;
+  peer_cases: number;
+  direction: "higher" | "lower";
+  status: string;
+}
+
+export async function fetchOutliers(state = "MA"): Promise<JudgePattern[]> {
   try {
-    const data = await request("/analytics/outliers");
+    const data = await request(`/analytics/outliers?state=${encodeURIComponent(state)}`);
     return Array.isArray(data) ? data : [];
   } catch {
     return [];
   }
 }
 
-// ——— Blockchain (proxied via backend) ———
+// ——— Blockchain (proxied via backend, read only) ———
 
 export const RECENT_RECORDS_LIMIT = 10;
+export const SOLANA_CLUSTER = (import.meta as any).env?.VITE_SOLANA_CLUSTER || "devnet";
+
+export function explorerTxUrl(signature: string): string {
+  return `https://explorer.solana.com/tx/${signature}?cluster=${SOLANA_CLUSTER}`;
+}
 
 export interface FundStatus {
-  available?: boolean;
   fund_address?: string;
   balance_sol?: number;
-  total_contributed?: number;
-  total_disbursed?: number;
+  total_contributed_sol?: number;
+  total_disbursed_sol?: number;
   cases_funded?: number;
 }
 
+export type VerifyStatus = "verified" | "mismatch" | "pending" | "untrusted" | "not_found" | "onchain_only" | "invalid_id";
+
 export interface VerifyRecordResult {
   record_id: string;
-  signature: string;
-  timestamp: string;
+  status: VerifyStatus;
+  mode?: "single" | "merkle";
+  batch_id?: string;
+  onchain_hash?: string;
+  onchain_root?: string;
+  computed_hash?: string;
+  certified_at?: string;
   authority?: string;
+  transaction?: string;
+  hash_version?: number;
+  detail?: string;
 }
 
-/** Fallback when backend verify returns no signature (e.g. external API down). */
-const KNOWN_SIGNATURES: Record<string, string> = {
-  "MA-9084402": "57rkk7Sera3NSE5v5a3GPs6sRaM3aQcE14Szd5hwjzJrVh66xU8jjFKrxLSLHuqMBQxVQ1cEePaPQUwa8rTMJM6h",
-  "MA-9085065": "5ufUDTvh8MqjvtzLrTuQMqYrNJ2WeVAZKtr2wqaTas5ixEAyhfYpjQ9s3xoFVpwa1EzZXa2pjJNukcBuigk7mm7S",
-  "MA-9085342": "3hdeoeNQ7Pc2btFUa4hEurvSH7V6YJskEiQ6SfgsEBRaQKUHsQGCn9pcSJaK82EnWioHwKEaU5d1HzGK5gJqdBGs",
-  "MA-9085344": "34m8H2xbnb3HSYouzy1QVdJAz8iHjx9q4T5QKFPGp5paA3PdQkFoH2UNeTp8T3NXbRsypA8cShrr2xa73UyMc41V",
-  "MA-9087195": "5E4K7eDfn8vxggP8LimiDoys6sPpVxjjAJVb4txaRRxKg75JPfK2P2DjnPu6jJQisq1PUbEFiPAUH1dzZnGTCcvW",
-};
+export interface AuditFeedRecord {
+  record_id: string;
+  transaction: string;
+  certified_at?: string;
+  batch_id?: string;
+}
+
+/** Most recently certified records. Never padded with uncertified ones. */
+export async function fetchAuditFeed(limit = RECENT_RECORDS_LIMIT): Promise<AuditFeedRecord[]> {
+  const data = await request(`/analytics/audit-feed?limit=${limit}`);
+  return Array.isArray(data?.records) ? data.records : [];
+}
 
 export async function fetchRecentRecordIds(limit = RECENT_RECORDS_LIMIT): Promise<string[]> {
   const data = await request(`/analytics/recent-record-ids?limit=${limit}`);
   return Array.isArray(data?.record_ids) ? data.record_ids : [];
 }
 
-export interface AuditFeedRecord {
-  record_id: string;
-  signature: string;
-  timestamp: string;
-}
-
-export async function fetchAuditFeed(limit = RECENT_RECORDS_LIMIT): Promise<AuditFeedRecord[]> {
-  const data = await request(`/analytics/audit-feed?limit=${limit}`);
-  return Array.isArray(data?.records) ? data.records : [];
-}
-
 export async function fetchVerifyRecord(recordId: string): Promise<VerifyRecordResult> {
-  const data = await request(`/blockchain/verify/${encodeURIComponent(recordId)}`);
-  const raw = data?.signature ?? data?.hash ?? data?.tx_signature ?? data?.tx_hash ?? "";
-  const signature = raw || KNOWN_SIGNATURES[recordId] || "";
-  return {
-    record_id: data?.record_id ?? recordId,
-    signature,
-    timestamp: data?.timestamp ?? "",
-    authority: data?.authority,
-  };
+  return request(`/blockchain/verify/${encodeURIComponent(recordId)}`);
 }
 
-export async function fetchTransactionForRecord(recordId: string): Promise<{ transaction: string }> {
-  const response = await fetch(`${API_BASE}/tx/${encodeURIComponent(recordId)}`);
-  if (!response.ok) {
-    const error = await response.json().catch(() => ({}));
-    throw new Error(error.error || "Failed to fetch transaction");
-  }
-  return response.json();
+/** The real Solana transaction that certified the record (or its batch). Never a hash. */
+export async function fetchTransactionForRecord(recordId: string): Promise<{ transaction: string; batch_id?: string }> {
+  return request(`/blockchain/tx/${encodeURIComponent(recordId)}`);
 }
 
+/** The bail fund is an experimental devnet feature; this fails when the server has it turned off. */
 export async function fetchFundStatus(): Promise<FundStatus> {
   return request("/blockchain/fund-status");
-}
-
-/** Log a record to blockchain when a case is viewed. */
-export async function logRecord(
-  recordId: string,
-  data: { charge?: string; bail_amount?: number; judge?: string }
-): Promise<unknown> {
-  return request("/blockchain/log-record", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ record_id: recordId, data }),
-  });
 }

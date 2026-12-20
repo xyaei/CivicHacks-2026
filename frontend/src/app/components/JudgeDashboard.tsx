@@ -2,19 +2,15 @@ import { useState, useEffect, useRef } from "react";
 import { motion } from "motion/react";
 import { Download, Info, LogOut } from "lucide-react";
 import { LineChart, Line, BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip as RechartsTooltip, ResponsiveContainer } from "recharts";
-import { fetchJudgeStats } from "../api";
+import { fetchJudgeStats, type JudgeStats } from "../api";
 import { useLanguage } from "../LanguageContext";
+import { money } from "../format";
+import { COLORS } from "../palette";
 
 interface JudgeDashboardProps {
   judgeName: string;
   onLogout: () => void;
 }
-
-type JudgeStats = {
-  bailComparison: { category: string; your: number; peers: number; courtAvg: number }[];
-  trendData: { label: string; your: number; peers: number }[];
-  judge: string;
-};
 
 function TooltipButton({ content, label }: { content: string; label: string }) {
   const [showTooltip, setShowTooltip] = useState(false);
@@ -23,7 +19,7 @@ function TooltipButton({ content, label }: { content: string; label: string }) {
       <button
         onMouseEnter={() => setShowTooltip(true)}
         onMouseLeave={() => setShowTooltip(false)}
-        className="inline-flex items-center gap-1 text-xs font-medium text-blue-600 hover:text-blue-700 transition-colors"
+        className="inline-flex items-center gap-1 text-xs font-medium text-[#005ea2] hover:text-[#1a4480] transition-colors"
       >
         <Info className="size-3.5" />
         {label}
@@ -60,7 +56,7 @@ export function JudgeDashboard({ judgeName, onLogout }: JudgeDashboardProps) {
   useEffect(() => {
     setLoading(true);
     fetchJudgeStats(judgeName, dateRange)
-      .then((data) => setStats(data as JudgeStats))
+      .then(setStats)
       .catch(() => setStats({ bailComparison: [], trendData: [], judge: judgeName }))
       .finally(() => setLoading(false));
   }, [judgeName, dateRange]);
@@ -70,11 +66,11 @@ export function JudgeDashboard({ judgeName, onLogout }: JudgeDashboardProps) {
     if (!el) return;
     setPdfExporting(true);
     try {
-      await new Promise((r) => setTimeout(r, 400));
       const [{ toPng }, { jsPDF }] = await Promise.all([
         import("html-to-image"),
         import("jspdf"),
       ]);
+      await new Promise((r) => setTimeout(r, 400));
       const dataUrl = await toPng(el, {
         cacheBust: true,
         pixelRatio: 2,
@@ -114,8 +110,9 @@ export function JudgeDashboard({ judgeName, onLogout }: JudgeDashboardProps) {
         <div className="bg-white border-2 border-gray-300 rounded-sm shadow-lg p-3">
           <p className="text-sm font-semibold text-gray-900 mb-2">{payload[0].payload.category}</p>
           <div className="space-y-1 text-xs">
-            <p className="text-gray-700">Judge median: <span className="font-semibold">${Number(payload[0].value).toLocaleString()}</span></p>
-            <p className="text-gray-700">Court median: <span className="font-semibold">${Number(payload[1]?.value ?? payload[0].payload.courtAvg).toLocaleString()}</span></p>
+            <p className="text-gray-700">Judge median: <span className="font-semibold">{money(payload[0].payload.your)}</span> <span className="text-gray-400">({payload[0].payload.yourCount} cases)</span></p>
+            <p className="text-gray-700">All judges: <span className="font-semibold">{money(payload[0].payload.courtAvg)}</span> <span className="text-gray-400">({payload[0].payload.yourCount + payload[0].payload.peerCount} cases)</span></p>
+            {!payload[0].payload.enoughData && <p className="text-amber-700">Too few cases for a fair comparison.</p>}
           </div>
         </div>
       );
@@ -129,8 +126,8 @@ export function JudgeDashboard({ judgeName, onLogout }: JudgeDashboardProps) {
         <div className="bg-white border-2 border-gray-300 rounded-sm shadow-lg p-3">
           <p className="text-sm font-semibold text-gray-900 mb-2">Month {payload[0].payload.label}</p>
           <div className="space-y-1 text-xs">
-            <p className="text-gray-700">Judge median: <span className="font-semibold">${Math.round(Number(payload[0].value)).toLocaleString()}</span></p>
-            <p className="text-gray-700">Court median: <span className="font-semibold">${Math.round(Number(payload[1]?.value)).toLocaleString()}</span></p>
+            <p className="text-gray-700">Judge median: <span className="font-semibold">{money(payload[0].payload.your)}</span> <span className="text-gray-400">({payload[0].payload.yourCount ?? 0} cases)</span></p>
+            <p className="text-gray-700">All judges: <span className="font-semibold">{money(payload[0].payload.peers)}</span></p>
           </div>
         </div>
       );
@@ -233,20 +230,20 @@ export function JudgeDashboard({ judgeName, onLogout }: JudgeDashboardProps) {
                           tickFormatter={(v) => `$${(v / 1000).toFixed(0)}k`}
                         />
                         <RechartsTooltip content={<CustomBarTooltip />} cursor={{ fill: "rgba(0,0,0,0.05)" }} />
-                        <Bar dataKey="your" fill="#3b82f6" name="Judge median" radius={[2, 2, 0, 0]} />
-                        <Bar dataKey="courtAvg" fill="#94a3b8" name="Court median" radius={[2, 2, 0, 0]} />
+                        <Bar dataKey="your" fill={COLORS.primary} name="Judge median" radius={[2, 2, 0, 0]} />
+                        <Bar dataKey="courtAvg" fill={COLORS.comparison} name="All judges median" radius={[2, 2, 0, 0]} />
                       </BarChart>
                     </ResponsiveContainer>
                   )}
                   {bailComparisonData.length > 0 && (
                     <div className="flex items-center justify-center gap-6 mt-4">
                       <div className="flex items-center gap-2">
-                        <div className="w-3 h-3 rounded-sm bg-blue-500" />
+                        <div className="w-3 h-3 rounded-sm" style={{ backgroundColor: COLORS.primary }} />
                         <span className="text-xs text-gray-600">Judge median</span>
                       </div>
                       <div className="flex items-center gap-2">
                         <div className="w-3 h-3 rounded-sm bg-slate-400" />
-                        <span className="text-xs text-gray-600">Court median</span>
+                        <span className="text-xs text-gray-600">All judges median</span>
                       </div>
                     </div>
                   )}
@@ -307,19 +304,19 @@ export function JudgeDashboard({ judgeName, onLogout }: JudgeDashboardProps) {
                         <Line
                           type="monotone"
                           dataKey="your"
-                          stroke="#3b82f6"
+                          stroke={COLORS.primary}
                           strokeWidth={3}
-                          dot={{ fill: "#3b82f6", r: 4, strokeWidth: 2, stroke: "#fff" }}
+                          dot={{ fill: COLORS.primary, r: 4, strokeWidth: 2, stroke: "#fff" }}
                           name="Judge median"
                         />
                         <Line
                           type="monotone"
                           dataKey="peers"
-                          stroke="#94a3b8"
+                          stroke={COLORS.comparison}
                           strokeWidth={3}
-                          dot={{ fill: "#94a3b8", r: 4, strokeWidth: 2, stroke: "#fff" }}
+                          dot={{ fill: COLORS.comparison, r: 4, strokeWidth: 2, stroke: "#fff" }}
                           strokeDasharray="5 5"
-                          name="Court median"
+                          name="All judges median"
                         />
                       </LineChart>
                     </ResponsiveContainer>
@@ -327,12 +324,12 @@ export function JudgeDashboard({ judgeName, onLogout }: JudgeDashboardProps) {
                   {trendData.length > 0 && (
                     <div className="flex items-center justify-center gap-6 mt-4 pt-4 border-t border-gray-200">
                       <div className="flex items-center gap-2">
-                        <div className="w-8 h-0.5 bg-blue-500" />
+                        <div className="w-8 h-0.5" style={{ backgroundColor: COLORS.primary }} />
                         <span className="text-xs text-gray-600">Judge median</span>
                       </div>
                       <div className="flex items-center gap-2">
                         <div className="w-8 h-0.5 bg-slate-400" style={{ borderStyle: "dashed", borderWidth: 1 }} />
-                        <span className="text-xs text-gray-600">Court median</span>
+                        <span className="text-xs text-gray-600">All judges median</span>
                       </div>
                     </div>
                   )}
@@ -342,12 +339,12 @@ export function JudgeDashboard({ judgeName, onLogout }: JudgeDashboardProps) {
           )}
         </div>
 
-        <div className="mt-6 bg-blue-50 border border-blue-200 rounded-sm p-6">
+        <div className="mt-6 bg-[#ecf1f7] border border-[#aacdec] rounded-sm p-6">
           <div className="flex items-start gap-3">
-            <Info className="size-5 text-blue-600 flex-shrink-0 mt-0.5" />
+            <Info className="size-5 text-[#005ea2] flex-shrink-0 mt-0.5" />
             <div>
-              <h3 className="text-sm font-semibold text-blue-900 mb-2">About this dashboard</h3>
-              <p className="text-sm text-blue-800 leading-relaxed">
+              <h3 className="text-sm font-semibold text-[#162e51] mb-2">About this dashboard</h3>
+              <p className="text-sm text-[#1a4480] leading-relaxed">
                 This dashboard is for your professional development. Comparisons are anonymized and aggregated. Differences often reflect case mix and local factors. Use these insights as one tool among many for your growth.
               </p>
             </div>

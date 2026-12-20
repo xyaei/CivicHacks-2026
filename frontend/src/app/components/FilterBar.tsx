@@ -16,7 +16,6 @@ interface FilterBarProps {
 const STATE_OPTIONS = [
   { value: "MA", labelKey: "app_massachusetts" as const },
   { value: "NY", labelKey: "app_newYork" as const },
-  { value: "NJ", labelKey: "app_newJersey" as const },
   { value: "PA", labelKey: "app_pennsylvania" as const },
 ];
 
