@@ -7,7 +7,7 @@
   python -m ingest run trial_court_datasets        download changed official datasets
   python -m ingest run state_extracts              load NY (and PA) extracts from pipeline/out
   python -m ingest status                          last runs
-  python -m ingest redact-existing --yes           remove defendant names already in MongoDB
+  python -m ingest redact-existing --yes           remove defendant names (and case titles) already in MongoDB
 
 Schedule it with cron, for example every night at 2:15:
   15 2 * * * cd /path/to/backend && .venv/bin/python -m ingest run civera_csv >> ingest.log 2>&1

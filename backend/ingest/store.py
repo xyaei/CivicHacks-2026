@@ -114,7 +114,9 @@ class MongoStore:
         return "updated"
 
     def redact_existing_names(self) -> int:
-        return self.cases.update_many({"defendant_name": {"$exists": True}}, {"$unset": {"defendant_name": ""}}).modified_count
+        # case_title holds the name too ("Commonwealth v. Name"), so it goes as well
+        query = {"$or": [{"defendant_name": {"$exists": True}}, {"case_title": {"$exists": True}}]}
+        return self.cases.update_many(query, {"$unset": {"defendant_name": "", "case_title": ""}}).modified_count
 
     # ---- official datasets ----
     def save_dataset(self, batch) -> int:
