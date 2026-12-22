@@ -203,6 +203,33 @@ python pipeline/load_mongo.py --states NY   # load NY through the same pipeline
 
 ---
 
+## Deploy on Vercel
+
+`vercel.json` deploys the repo as one Vercel project with three services on one domain:
+
+| Service | Folder | Public path | Notes |
+|---|---|---|---|
+| frontend | `frontend/` | `/` | Vite build |
+| backend | `backend/` | `/api/...` | FastAPI; serves every route with or without the `/api` prefix |
+| blockchain | `blockchain/` | internal only | `/verify`, `/tx`, `/batch`; the backend reaches it through a binding that sets `BLOCKCHAIN_API_URL` |
+
+Vercel functions stop after each request, so the always-on MongoDB watcher does not run there.
+Instead `.github/workflows/certify.yml` certifies new and corrected records once an hour
+(`npm run sync`, Merkle batches).
+
+Setup:
+1. Use a hosted MongoDB (Atlas free tier works). `localhost` is not reachable from Vercel.
+2. In Vercel, set environment variables: `MONGODB_URI`, `MONGODB_DB`, `GEMINI_API_KEY`,
+   `ELEVENLABS_API_KEY` (optional), `SOLANA_CLUSTER`, `SOLANA_RPC_URL`, and `BAILLENS_AUTHORITY`
+   (the BailLens wallet's public key, from `solana address`). Do not put the wallet's secret key in Vercel.
+3. In GitHub, add repository secrets `MONGODB_URI` and `SOLANA_KEYPAIR_JSON` (the contents of
+   `~/.config/solana/id.json`). Optional repository variables: `MONGODB_DB`, `SOLANA_RPC_URL`, `SOLANA_CLUSTER`.
+4. Run the "Certify records on Solana" workflow once by hand from the Actions tab, then it runs hourly.
+
+Test everything together locally with `vercel dev`.
+
+---
+
 ## Environment Variables
 
 Every secret lives in a `.env` file that is git-ignored. Copy the matching `.env.example`:

@@ -1,0 +1,55 @@
+name: Certify records on Solana
+
+# Vercel functions can't run the always-on MongoDB watcher, so new and corrected records
+# are certified here instead, in Merkle batches, once an hour.
+on:
+  schedule:
+    - cron: "17 * * * *"
+  workflow_dispatch:
+
+concurrency:
+  group: certify
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  certify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      MONGODB_URI: ${{ secrets.MONGODB_URI }}
+      MONGODB_DB: ${{ vars.MONGODB_DB || 'bailinfo' }}
+      SOLANA_KEYPAIR_JSON: ${{ secrets.SOLANA_KEYPAIR_JSON }}
+      SOLANA_RPC_URL: ${{ vars.SOLANA_RPC_URL || 'https://api.devnet.solana.com' }}
+      SOLANA_CLUSTER: ${{ vars.SOLANA_CLUSTER || 'devnet' }}
+      SYNC_MODE: batch
+    steps:
+      - name: Check secrets
+        id: secrets
+        run: |
+          if [ -z "$MONGODB_URI" ] || [ -z "$SOLANA_KEYPAIR_JSON" ]; then
+            echo "MONGODB_URI or SOLANA_KEYPAIR_JSON secret not set; skipping."
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: actions/checkout@v4
+        if: steps.secrets.outputs.ready == 'true'
+      - uses: actions/setup-node@v4
+        if: steps.secrets.outputs.ready == 'true'
+        with:
+          node-version: 20
+      - name: Install
+        if: steps.secrets.outputs.ready == 'true'
+        working-directory: blockchain
+        run: npm install --no-audit --no-fund
+      - name: Certify pending records
+        if: steps.secrets.outputs.ready == 'true'
+        working-directory: blockchain
+        run: npm run sync
+      - name: Report
+        if: steps.secrets.outputs.ready == 'true'
+        working-directory: blockchain
+        run: npm run check

@@ -22,6 +22,11 @@ const config = {
   rpcUrl: process.env.SOLANA_RPC_URL || "https://api.devnet.solana.com",
   cluster: process.env.SOLANA_CLUSTER || "devnet",
   keypairPath: expandHome(process.env.SOLANA_KEYPAIR_PATH || "~/.config/solana/id.json"),
+  // Contents of id.json, for hosts without files (GitHub Actions, Vercel). Takes priority over the path.
+  keypairJson: process.env.SOLANA_KEYPAIR_JSON || "",
+  // Public key of the BailLens wallet. Required where there is no keypair (read-only deploys),
+  // because only entries written by this wallet count as verified.
+  trustedAuthority: process.env.BAILLENS_AUTHORITY || "",
   idlPath: process.env.BAILLENS_IDL_PATH || path.join(__dirname, "..", "target", "idl", "baillens.json"),
   programId: process.env.BAILLENS_PROGRAM_ID || "4Z9AdLt4YWKDV9JUrgD6hz2aZxwbFjJnrH9cd6jfcYoL",
   apiKey: process.env.BLOCKCHAIN_API_KEY || "",
