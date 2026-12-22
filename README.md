@@ -143,12 +143,13 @@ The same hash recipe exists in `blockchain/lib/recordHash.js` and `backend/app/r
 Every record has a `record_id` that starts with its state (`MA-12650277`, `NY-…`, `PA-…`), so IDs from different states can never collide and nothing is renumbered when data is reloaded.
 
 **Fields available:**
-- Defendant name
 - Judge name
 - Bail amount
 - Charge type
 - Court location / district
 - Date
+
+Defendant names are not stored. They were removed from the CSV, and the ingestion pipeline drops them from any new data.
 
 **What the data does not include:** Race and ethnicity data was not present in the available records. This is a named limitation — see [Ethics & Limitations](#ethics--limitations). Geographic and judge-level analysis surfaces meaningful disparity patterns, but cannot be used to make direct claims about racial bias in individual decisions.
 
@@ -297,7 +298,7 @@ The assistant and brief generator are explicitly scoped tools. Both tell users w
 
 ### Data privacy
 
-Court record data comes from the public legal record, but the raw CSV in this repo includes defendant names, so it should be replaced with a redacted version before wider release. No personal data is collected from site visitors. The Solana layer stores hashes only, and the hash does not include the defendant's name.
+Court record data comes from the public legal record. Defendant names and case titles were removed from the CSV, and the ingestion pipeline drops them from new data (`python -m ingest redact-existing --yes` removes them from records already in MongoDB). Older commits in this repo's history still contain them. Removing a name does not make a record anonymous on its own: court, charge, date and bail amount together can still point to a case. No personal data is collected from site visitors. The Solana layer stores hashes only, and the hash does not include the defendant's name.
 
 ---
 
