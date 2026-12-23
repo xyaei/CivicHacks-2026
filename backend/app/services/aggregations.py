@@ -7,6 +7,7 @@ import statistics
 import time
 from typing import Optional
 
+from app.cache import ttl_cache
 from app.db import bail_collection
 from app.services.common import MIN_CASES_FOR_MEDIAN, days_for, window_start
 from app.services.stats import judge_stats, normalize_row
@@ -568,6 +569,7 @@ def get_grid(date_range: str, state: str = "MA", crime: Optional[str] = None) ->
     }
 
 
+@ttl_cache(600)
 def get_state_summaries(date_range: str = "all") -> list[dict]:
     """Median bail and case counts for each loaded state."""
     out = []

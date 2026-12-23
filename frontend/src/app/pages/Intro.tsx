@@ -190,7 +190,7 @@ export function Intro({ onDone }: { onDone: () => void }) {
   }, [go, skip]);
 
   const idle = phase === "idle";
-  const bg = "url(/intro/courthouse.webp), url(/intro/courthouse.jpg)";
+  const bg = "url(/intro/courthouse.webp)";
 
   return (
     <div
@@ -335,9 +335,9 @@ export function Intro({ onDone }: { onDone: () => void }) {
         initial={{ opacity: 0, y: 8 }}
         animate={{ opacity: 1, y: 0 }}
         transition={{ delay: 0.8, duration: 0.5 }}
-        className="pointer-events-none absolute bottom-8 left-1/2 -translate-x-1/2 rounded-full bg-[#2e3c5a]/80 px-5 py-2.5 text-center text-sm font-semibold text-white backdrop-blur"
+        className="pointer-events-none absolute bottom-8 left-1/2 -translate-x-1/2 whitespace-nowrap text-center text-base font-semibold tracking-wide text-white [text-shadow:0_1px_2px_rgba(0,0,0,.55),0_0_18px_rgba(0,0,0,.35)]"
       >
-        Click anywhere to go inside
+        Click anywhere to start
       </motion.p>
 
       <button

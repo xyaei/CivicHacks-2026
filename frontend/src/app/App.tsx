@@ -1,6 +1,6 @@
 import { lazy, Suspense, useEffect, useState } from "react";
-import { motion } from "motion/react";
-import { MessageCircle, UserRound } from "lucide-react";
+import { AnimatePresence, motion } from "motion/react";
+import { MessageCircle, UserRound, X } from "lucide-react";
 import { href, useRoute, type Route } from "./route";
 import { auth, type Me } from "./auth";
 import { Explore } from "./pages/Explore";
@@ -22,7 +22,7 @@ function shouldShowIntro(): boolean {
 }
 
 const JudgePortal = lazy(() => import("./pages/JudgePortal").then((m) => ({ default: m.JudgePortal })));
-const GeminiChat = lazy(() => import("./components/GeminiChat").then((m) => ({ default: m.GeminiChat })));
+const Assistant = lazy(() => import("./components/Assistant").then((m) => ({ default: m.Assistant })));
 
 const TABS: { page: Route["page"]; label: string; to: Route }[] = [
   { page: "explore", label: "Explore", to: { page: "explore" } },
@@ -70,10 +70,6 @@ export default function App() {
             })}
           </nav>
           <div className="ml-auto flex items-center gap-2">
-            <button type="button" onClick={() => setChatOpen(true)} className="hidden items-center gap-1.5 rounded-md px-3 py-2 text-sm font-semibold text-[#c5d4ec] hover:text-white sm:flex">
-              <MessageCircle className="size-4" aria-hidden />
-              Ask a question
-            </button>
             <a href={href({ page: "portal" })} className="flex items-center gap-1.5 rounded-md border border-white/25 px-3 py-1.5 text-sm font-semibold text-white hover:bg-white/10">
               <UserRound className="size-4" aria-hidden />
               {me ? me.judge_name : "Judge sign in"}
@@ -93,7 +89,7 @@ export default function App() {
         )}
       </main>
 
-      <footer className="border-t border-[var(--bl-line)] bg-white">
+      <footer className={`border-t border-[var(--bl-line)] bg-white ${route.page === "explore" ? "lg:hidden" : ""}`}>
         <div className="mx-auto flex max-w-[1400px] flex-wrap justify-between gap-4 px-4 py-6 text-sm text-[var(--bl-ink-2)] md:px-8">
           <p>BailLens shows public court records. Defendant names are never shown.</p>
           <a href="https://github.com/xyaei/CivicHacks-2026" className="text-[var(--bl-blue)] hover:underline">Source code</a>
@@ -109,10 +105,34 @@ export default function App() {
         />
       )}
 
-      {chatOpen && (
-        <Suspense fallback={null}>
-          <GeminiChat open={chatOpen} onOpenChange={setChatOpen} />
-        </Suspense>
+      {/* the assistant: a round button in the lower right that opens a chat panel */}
+      <Suspense fallback={null}>
+        <AnimatePresence>{chatOpen && <Assistant onClose={() => setChatOpen(false)} />}</AnimatePresence>
+      </Suspense>
+      {!intro && (
+        <motion.button
+          type="button"
+          onClick={() => setChatOpen((o) => !o)}
+          initial={{ scale: 0, opacity: 0 }}
+          animate={{ scale: 1, opacity: 1 }}
+          whileHover={{ scale: 1.06 }}
+          whileTap={{ scale: 0.94 }}
+          transition={{ type: "spring", stiffness: 420, damping: 26 }}
+          className="group fixed bottom-5 right-4 z-40 grid size-14 place-items-center rounded-full bg-[linear-gradient(135deg,#4a6aa3,#2e3c5a)] text-white shadow-[0_10px_28px_rgba(46,60,90,.35)] ring-2 ring-white/70 md:right-6"
+          aria-label={chatOpen ? "Close the assistant" : "Ask a question about the data"}
+          aria-expanded={chatOpen}
+        >
+          <AnimatePresence mode="wait" initial={false}>
+            <motion.span key={chatOpen ? "x" : "chat"} initial={{ rotate: -90, opacity: 0 }} animate={{ rotate: 0, opacity: 1 }} exit={{ rotate: 90, opacity: 0 }} transition={{ duration: 0.15 }}>
+              {chatOpen ? <X className="size-6" aria-hidden /> : <MessageCircle className="size-6" aria-hidden />}
+            </motion.span>
+          </AnimatePresence>
+          {!chatOpen && (
+            <span className="pointer-events-none absolute right-full mr-3 whitespace-nowrap rounded-md bg-[var(--bl-navy)] px-2.5 py-1 text-xs font-semibold opacity-0 shadow transition-opacity group-hover:opacity-100">
+              Ask a question
+            </span>
+          )}
+        </motion.button>
       )}
     </div>
   );

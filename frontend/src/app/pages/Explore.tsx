@@ -65,11 +65,11 @@ export function Explore() {
   const withData = states.filter((s) => s.total_cases > 0);
 
   return (
-    <div className="mx-auto max-w-[1400px] px-4 pb-16 md:px-8">
-      <div className="flex flex-wrap items-end justify-between gap-4 pb-6 pt-8">
+    <div className="mx-auto flex max-w-[1400px] flex-col px-4 pb-10 md:px-8 lg:h-[calc(100dvh-4rem)] lg:pb-5">
+      <div className="flex flex-wrap items-end justify-between gap-4 pb-4 pt-5">
         <div className="max-w-2xl">
-          <h1 className="text-3xl font-bold tracking-tight text-[var(--bl-navy)] md:text-4xl">How bail is set, court by court</h1>
-          <p className="mt-2 text-[var(--bl-ink-2)]">
+          <h1 className="text-3xl font-bold tracking-tight text-[var(--bl-navy)]">How bail is set, court by court</h1>
+          <p className="mt-1 text-[var(--bl-ink-2)]">
             Median bail from public court records. Pick a state to see its counties, or open a judge's record in Judges.
           </p>
         </div>
@@ -86,8 +86,8 @@ export function Explore() {
         </div>
       </div>
 
-      <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_22rem]">
-        <Panel className="p-4 md:p-6" introTarget="0">
+      <div className="grid gap-5 lg:min-h-0 lg:flex-1 lg:grid-cols-[minmax(0,1fr)_22rem]">
+        <Panel className="p-4 md:p-5 lg:min-h-0" introTarget="0">
           <UsMap
             stateValues={stateValues}
             selectedState={selected}
@@ -101,7 +101,7 @@ export function Explore() {
 
         <AnimatePresence mode="wait">
           {selected ? (
-            <motion.aside key={selected} initial={{ opacity: 0, x: 12 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0, x: 12 }} transition={{ duration: 0.25 }}>
+            <motion.aside key={selected} initial={{ opacity: 0, x: 12 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0, x: 12 }} transition={{ duration: 0.25 }} className="flex flex-col lg:min-h-0">
               <Panel className="p-5">
                 <h2 className="text-xl font-bold text-[var(--bl-navy)]">{STATE_NAMES[selected] ?? selected}</h2>
                 <p className="mt-0.5 text-sm text-[var(--bl-ink-2)]">
@@ -118,10 +118,10 @@ export function Explore() {
                   </p>
                 )}
               </Panel>
-              <Panel className="mt-4 p-5">
+              <Panel className="mt-4 flex flex-col p-5 lg:min-h-0 lg:flex-1">
                 <h3 className="font-semibold text-[var(--bl-ink)]">Counties by median bail</h3>
                 <p className="mt-0.5 text-xs text-[var(--bl-ink-2)]">Where the court sits, not where people live. Gray means fewer than {minCases} cases.</p>
-                <ul className="mt-3 max-h-[26rem] space-y-1 overflow-y-auto pr-1">
+                <ul className="mt-3 max-h-[26rem] space-y-1 overflow-y-auto pr-1 lg:max-h-none lg:min-h-0 lg:flex-1 lg:pb-12">
                   {ranked.map((a) => {
                     const lit = hoverCounty && countyKey(hoverCounty) === countyKey(a.name);
                     return (
@@ -149,7 +149,7 @@ export function Explore() {
               </Panel>
             </motion.aside>
           ) : (
-            <motion.aside key="all" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: 0.2 }}>
+            <motion.aside key="all" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: 0.2 }} className="lg:min-h-0 lg:overflow-y-auto">
               <Panel className="p-5" introTarget="1">
                 <h2 className="font-semibold text-[var(--bl-ink)]">States with data</h2>
                 <ul className="mt-3 divide-y divide-[#eee7dd]">

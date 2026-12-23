@@ -6,6 +6,7 @@ from app.routes import analytics, blockchain
 from app.routes import chat
 from app.routes import tts
 from app.routes import auth, judges
+from app.cache import CacheHeaders
 
 app = FastAPI(title="JusticeHack Bail Analytics API")
 
@@ -62,6 +63,9 @@ app.include_router(judges.router)
 @app.get("/")
 def root():
     return {"message": "Welcome to the Bail Analytics API. Use /analytics/* endpoints."}
+
+# Public data answers may be kept by Vercel's CDN for a while (see app/cache.py).
+app.add_middleware(CacheHeaders)
 
 # Added last so it runs first, before routing and CORS.
 app.add_middleware(StripApiPrefix)

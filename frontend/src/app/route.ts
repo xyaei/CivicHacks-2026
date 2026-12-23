@@ -19,7 +19,8 @@ export function parseRoute(hash: string): Route {
 export function href(route: Route): string {
   switch (route.page) {
     case "judges":
-      return route.judge ? `#/judges/${encodeURIComponent(route.state || "MA")}/${encodeURIComponent(route.judge)}` : "#/judges";
+      if (route.judge) return `#/judges/${encodeURIComponent(route.state || "MA")}/${encodeURIComponent(route.judge)}`;
+      return route.state ? `#/judges/${encodeURIComponent(route.state)}` : "#/judges";
     case "verify":
       return route.recordId ? `#/verify/${encodeURIComponent(route.recordId)}` : "#/verify";
     case "portal":

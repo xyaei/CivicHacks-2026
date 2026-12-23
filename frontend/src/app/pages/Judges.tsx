@@ -14,17 +14,22 @@ export function Judges({ state: routeState, judge }: { state?: string; judge?: s
   const state = routeState && STATES.some((s) => s.code === routeState) ? routeState : "MA";
   const [names, setNames] = useState<string[] | null>(null);
   const [query, setQuery] = useState("");
+  const [listPage, setListPage] = useState(1);
+  const PER = 10;
 
   useEffect(() => {
     setNames(null);
+    setListPage(1);
     fetchJudges(state).then((n) => setNames(Array.isArray(n) ? n : [])).catch(() => setNames([]));
   }, [state]);
 
   const matches = useMemo(() => {
     const q = query.trim().toLowerCase();
     const list = names ?? [];
-    return (q ? list.filter((n) => n.toLowerCase().includes(q)) : list).slice(0, 400);
+    return q ? list.filter((n) => n.toLowerCase().includes(q)) : list;
   }, [names, query]);
+  const pages = Math.max(1, Math.ceil(matches.length / PER));
+  const shown = matches.slice((listPage - 1) * PER, listPage * PER);
 
   return (
     <div className="mx-auto max-w-[1400px] px-4 pb-16 md:px-8">
@@ -56,18 +61,18 @@ export function Judges({ state: routeState, judge }: { state?: string; judge?: s
             <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-[var(--bl-ink-2)]" aria-hidden />
             <input
               value={query}
-              onChange={(e) => setQuery(e.target.value)}
+              onChange={(e) => { setQuery(e.target.value); setListPage(1); }}
               placeholder="Search by name"
               className="w-full rounded-md border border-[var(--bl-line)] py-2 pl-9 pr-3 text-sm focus:border-[var(--bl-blue)]"
             />
           </label>
           <p className="mt-2 text-xs text-[var(--bl-ink-2)]">{names === null
               ? "Loading judges…"
-              : matches.length < (query ? Infinity : names.length)
-                ? `Showing the first ${matches.length.toLocaleString()}. Type a name to search all ${names.length.toLocaleString()}.`
-                : `${matches.length.toLocaleString()} judges`}</p>
-          <ul className="mt-2 max-h-[32rem] overflow-y-auto">
-            {matches.map((n) => (
+              : query
+                ? `${matches.length.toLocaleString()} ${matches.length === 1 ? "match" : "matches"}`
+                : `${names.length.toLocaleString()} judges`}</p>
+          <ul className="mt-2">
+            {shown.map((n) => (
               <li key={n}>
                 <button
                   type="button"
@@ -79,6 +84,13 @@ export function Judges({ state: routeState, judge }: { state?: string; judge?: s
               </li>
             ))}
           </ul>
+          {pages > 1 && (
+            <div className="mt-3 flex items-center justify-between border-t border-[var(--bl-line)] pt-3 text-sm text-[var(--bl-ink-2)]">
+              <button type="button" disabled={listPage <= 1} onClick={() => setListPage(listPage - 1)} className="rounded-md border border-[var(--bl-line)] bg-white px-3 py-1 disabled:opacity-40">Previous</button>
+              <span className="tabular-nums">{listPage} of {pages.toLocaleString()}</span>
+              <button type="button" disabled={listPage >= pages} onClick={() => setListPage(listPage + 1)} className="rounded-md border border-[var(--bl-line)] bg-white px-3 py-1 disabled:opacity-40">Next</button>
+            </div>
+          )}
         </Panel>
 
         {judge ? (

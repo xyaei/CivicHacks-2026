@@ -119,10 +119,12 @@ export function UsMap({ stateValues, selectedState, onSelectState, countyValues,
   };
 
   return (
-    <div ref={wrap} className="relative">
+    <div ref={wrap} className="relative flex h-full flex-col">
+      <div className="relative aspect-[16/10] min-h-0 lg:aspect-auto lg:flex-1">
       <svg
         viewBox={box.join(" ")}
-        className={`block h-auto w-full touch-manipulation transition-opacity duration-300 ${showCounties ? "pointer-events-none opacity-0" : "opacity-100"}`}
+        preserveAspectRatio="xMidYMid meet"
+        className={`absolute inset-0 block h-full w-full touch-manipulation transition-opacity duration-300 ${showCounties ? "pointer-events-none opacity-0" : "opacity-100"}`}
         role="group"
         aria-label="Map of the United States. States with bail data are colored by median bail."
         onMouseLeave={() => { setTip(null); onHoverCounty?.(null); }}
@@ -187,7 +189,8 @@ export function UsMap({ stateValues, selectedState, onSelectState, countyValues,
           <motion.svg
             key={selectedState}
             viewBox={countyBox.join(" ")}
-            className="absolute inset-x-0 top-0 block h-auto w-full"
+            preserveAspectRatio="xMidYMid meet"
+            className="absolute inset-0 block h-full w-full"
             role="group"
             aria-label={`Counties of ${selectedState}, colored by median bail`}
             initial={{ opacity: 0, scale: reduce ? 1 : 0.96 }}
@@ -219,6 +222,7 @@ export function UsMap({ stateValues, selectedState, onSelectState, countyValues,
           </motion.svg>
         )}
       </AnimatePresence>
+      </div>
 
       {tip && (
         <div

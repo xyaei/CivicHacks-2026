@@ -2,6 +2,7 @@ from fastapi import APIRouter, Depends, Query, HTTPException
 from pydantic import BaseModel
 
 from app.ratelimit import limit
+from app.cache import ttl_cache
 
 from app.services import bias, outliers
 from app.services.aggregations import (
@@ -35,6 +36,7 @@ from app.services.ai_briefs import generate_comparison_brief
 router = APIRouter(prefix="/analytics")
 
 
+@ttl_cache(600)
 def _summary(date_range: str, state: str = "MA", crime: str | None = None):
     """MongoDB first; fall back to CSV when MongoDB fails or returns no data."""
     state = normalize_state(state)
@@ -49,6 +51,7 @@ def _summary(date_range: str, state: str = "MA", crime: str | None = None):
     return empty_summary("unavailable", state)
 
 
+@ttl_cache(600)
 def _distribution(date_range: str, state: str = "MA", crime: str | None = None):
     """MongoDB first; fall back to CSV when MongoDB fails or returns all zeros."""
     state = normalize_state(state)
@@ -63,6 +66,7 @@ def _distribution(date_range: str, state: str = "MA", crime: str | None = None):
     return out if "out" in locals() else []
 
 
+@ttl_cache(600)
 def _distribution_by_category(date_range: str, state: str = "MA", crime: str | None = None):
     """MongoDB first; fall back to CSV when MongoDB fails or all categories empty."""
     state = normalize_state(state)
@@ -77,6 +81,7 @@ def _distribution_by_category(date_range: str, state: str = "MA", crime: str | N
     return out if "out" in locals() else []
 
 
+@ttl_cache(600)
 def _judges(state: str = "MA", date_range: str = "all", crime: str | None = None):
     """MongoDB first; fall back to CSV when MongoDB fails or returns empty list."""
     state = normalize_state(state)
@@ -91,6 +96,7 @@ def _judges(state: str = "MA", date_range: str = "all", crime: str | None = None
     return []
 
 
+@ttl_cache(600)
 def _judge_stats(judge: str, date_range: str = "all", state: str = "MA", crime: str | None = None):
     """MongoDB first; fall back to CSV when MongoDB fails or returns no comparison."""
     state = normalize_state(state)
@@ -239,6 +245,7 @@ def judge_stats(
     return _judge_stats(judge, date_range, state, crime)
 
 
+@ttl_cache(600)
 def _heatmap(date_range: str, state: str = "MA", crime: str | None = None):
     """MongoDB first; fall back to CSV when MongoDB fails or returns no regions."""
     state = normalize_state(state)
