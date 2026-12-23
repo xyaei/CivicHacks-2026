@@ -23,9 +23,19 @@ async function main() {
   const chain = createChain();
   const { cases, batches } = await connectDb();
   if (config.syncMode === "batch") {
-    for (const r of await certifyPending({ chain, cases, batches })) {
-      console.log(`batch ${r.batch}: ${r.status}, ${r.certified} records`);
-    }
+    const started = Date.now();
+    let total = 0;
+    await certifyPending({
+      chain,
+      cases,
+      batches,
+      onBatch: (r) => {
+        total += r.certified;
+        const secs = Math.round((Date.now() - started) / 1000);
+        console.log(`batch ${r.batch}: ${r.status}, ${r.certified} records (${total} so far, ${secs}s)`);
+      },
+    });
+    console.log(`done: ${total} records certified`);
     return;
   }
   const counts = await syncPending({

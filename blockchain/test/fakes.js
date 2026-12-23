@@ -9,6 +9,7 @@ function matches(doc, filter) {
       if ("$nin" in cond) return !cond.$nin.includes(v);
       if ("$in" in cond) return cond.$in.includes(v);
       if ("$exists" in cond) return (v !== undefined) === cond.$exists;
+      if ("$gt" in cond) return v > cond.$gt;
     }
     return v === cond;
   });

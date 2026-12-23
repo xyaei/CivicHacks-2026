@@ -36,6 +36,43 @@ function batchLeaves(batch) {
   return (batch.records || []).map((r) => ({ _id: r._id, record_id: r.record_id, hash: r.hash }));
 }
 
+// The current document for each leaf, in leaf order (null if gone). Fetched in a few large
+// queries instead of one round trip per record, which matters with thousands per batch.
+async function loadBatchDocs(cases, leaves, chunk = 1000) {
+  const docs = new Array(leaves.length).fill(null);
+  const byId = new Map();
+  const byRecordId = new Map();
+  leaves.forEach((l, i) => (l._id !== undefined ? byId : byRecordId).set(l._id !== undefined ? l._id : l.record_id, i));
+  const fetchIn = async (field, map) => {
+    const keys = [...map.keys()];
+    for (let k = 0; k < keys.length; k += chunk) {
+      for (const doc of await cases.find({ [field]: { $in: keys.slice(k, k + chunk) } }).toArray()) {
+        const i = map.get(doc[field]);
+        if (i !== undefined) docs[i] = doc;
+      }
+    }
+  };
+  await fetchIn("_id", byId);
+  await fetchIn("record_id", byRecordId);
+  // legacy Massachusetts rows have no record_id field, only a numeric id
+  for (const [recordId, i] of byRecordId) {
+    if (!docs[i]) docs[i] = await findCase(cases, recordId);
+  }
+  return docs;
+}
+
+// Many updates in one round trip where the driver supports it.
+async function applyUpdates(cases, updates, chunk = 1000) {
+  for (let k = 0; k < updates.length; k += chunk) {
+    const part = updates.slice(k, k + chunk);
+    if (typeof cases.bulkWrite === "function") {
+      await cases.bulkWrite(part.map(([filter, update]) => ({ updateOne: { filter, update } })), { ordered: false });
+    } else {
+      for (const [filter, update] of part) await cases.updateOne(filter, update);
+    }
+  }
+}
+
 async function finishBatch(batch, { chain, cases, batches }) {
   const entry = await chain.fetchEntry(batch._id);
   let tx = batch.tx || null;
@@ -57,12 +94,14 @@ async function finishBatch(batch, { chain, cases, batches }) {
 
   let certified = 0;
   const leaves = batchLeaves(batch);
+  const docs = await loadBatchDocs(cases, leaves);
+  const updates = [];
   for (let i = 0; i < leaves.length; i++) {
-    const { _id, record_id, hash } = leaves[i];
-    const doc = _id !== undefined ? await cases.findOne({ _id }) : await findCase(cases, record_id);
+    const { hash } = leaves[i];
+    const doc = docs[i];
     // Only mark it certified if the record still has the content that went into the tree.
     if (!doc || hashRecord(doc) !== hash) continue;
-    await cases.updateOne(
+    updates.push([
       { _id: doc._id },
       {
         $set: {
@@ -84,21 +123,32 @@ async function finishBatch(batch, { chain, cases, batches }) {
           solana_authority: "",
           solana_checked_at: "",
         },
-      }
-    );
+      },
+    ]);
     certified++;
   }
+  await applyUpdates(cases, updates);
   return { batch: batch._id, status: "confirmed", certified };
 }
 
 // Certify everything pending, up to maxBatches batches of maxLeaves records each.
-async function certifyPending({ chain, cases, batches, maxLeaves = MAX_LEAVES, maxBatches = Infinity, now }) {
+// onBatch(result) is called after each batch, so long runs show progress as they go.
+async function certifyPending({ chain, cases, batches, maxLeaves = MAX_LEAVES, maxBatches = Infinity, now, onBatch = () => {} }) {
   const results = [];
+  const done = (r) => {
+    results.push(r);
+    onBatch(r);
+  };
   for await (const unfinished of batches.find({ status: "pending" })) {
-    results.push(await finishBatch(unfinished, { chain, cases, batches }));
+    done(await finishBatch(unfinished, { chain, cases, batches }));
   }
+  // Walk the collection forward by _id, so each batch starts where the last one ended
+  // instead of scanning certified records again from the start.
+  let lastId = null;
   while (results.length < maxBatches) {
-    const docs = await cases.find(pendingFilter()).sort({ _id: 1 }).limit(maxLeaves).toArray();
+    const filter = lastId === null ? pendingFilter() : { ...pendingFilter(), _id: { $gt: lastId } };
+    const docs = await cases.find(filter).sort({ _id: 1 }).limit(maxLeaves).toArray();
+    if (docs.length) lastId = docs[docs.length - 1]._id;
     const records = [];
     for (const doc of docs) {
       const recordId = recordIdFor(doc);
@@ -120,7 +170,7 @@ async function certifyPending({ chain, cases, batches, maxLeaves = MAX_LEAVES, m
       created_at: new Date(),
     };
     await batches.insertOne(batch);
-    results.push(await finishBatch(batch, { chain, cases, batches }));
+    done(await finishBatch(batch, { chain, cases, batches }));
     if (docs.length < maxLeaves) break;
   }
   return results;

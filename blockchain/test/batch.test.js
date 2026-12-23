@@ -164,3 +164,35 @@ test("legacy Massachusetts rows with only a numeric id are certified and verify"
   assert.equal(r.certified, 2);
   assert.equal((await verifyRecord("MA-7", env)).status, "verified");
 });
+
+test("many batches: each picks up where the last ended, and progress is reported per batch", async () => {
+  const docs = Array.from({ length: 25 }, (_, i) => ny(`M${String(i).padStart(2, "0")}`, { _id: i + 1, bond: i }));
+  const env = setup(docs);
+  const seen = [];
+  const results = await certifyPending({ ...env, maxLeaves: 10, onBatch: (r) => seen.push(r.certified) });
+  assert.deepEqual(seen, [10, 10, 5]);
+  assert.equal(results.length, 3);
+  assert.equal(env.chain.sends, 3);
+  assert.ok(env.cases.store.every((d) => d.solana_status === "certified"));
+  for (const id of ["NY-M00", "NY-M14", "NY-M24"]) assert.equal((await verifyRecord(id, env)).status, "verified", id);
+});
+
+test("records are updated in bulk when the driver supports it", async () => {
+  const env = setup(Array.from({ length: 50 }, (_, i) => ny(`K${i}`, { bond: i })));
+  let bulkCalls = 0;
+  let singleCalls = 0;
+  const realUpdate = env.cases.updateOne;
+  env.cases.updateOne = async (...a) => {
+    singleCalls++;
+    return realUpdate(...a);
+  };
+  env.cases.bulkWrite = async (ops) => {
+    bulkCalls++;
+    for (const op of ops) await realUpdate(op.updateOne.filter, op.updateOne.update);
+  };
+  const [r] = await certifyPending(env);
+  assert.equal(r.certified, 50);
+  assert.equal(bulkCalls, 1);
+  assert.equal(singleCalls, 0);
+  assert.equal((await verifyRecord("NY-K7", env)).status, "verified");
+});
