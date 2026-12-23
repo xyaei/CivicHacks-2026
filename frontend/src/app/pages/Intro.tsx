@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { motion, stagger, useAnimate, useMotionValue, useSpring } from "motion/react";
+import { motion, stagger, useAnimate, useMotionValue, useSpring, useTransform, type MotionValue } from "motion/react";
 
 // Positions in the courthouse picture (1671 x 941 px).
 const IMG = { w: 1671, h: 941 };
@@ -17,7 +17,10 @@ const HOLO = [
   { kind: "bars", x: 510, y: 383, w: 160, h: 145 },
   { kind: "donut", x: 1145, y: 325, w: 130, h: 120 },
 ] as const;
-const ROOM_K = 1.04; // the room's zoom once you have stepped in
+// Inside, you come in looking at the far end of the hall, then walk over to the button
+// stand on the left, turning toward it, until your hand is on the button.
+const ROOM_START = { k: 1.65, x: 960, y: 450 };
+const ROOM_END = { k: 1.25, x: 720, y: 560 };
 
 type Phase = "idle" | "walking" | "opening" | "entering" | "inside" | "leaving";
 
@@ -38,35 +41,53 @@ export function Intro({ onDone }: { onDone: () => void }) {
   const started = useRef(false);
 
   // The courthouse covers the screen like a background photo.
-  // A little larger than the screen, so the bobbing camera never shows an edge.
-  const s = Math.max(vp.w / IMG.w, vp.h / IMG.h) * 1.06;
+  // Larger than the screen, so looking around and the bobbing camera never show an edge.
+  const s = Math.max(vp.w / IMG.w, vp.h / IMG.h) * 1.14;
   const ox = (vp.w - IMG.w * s) / 2;
   const oy = (vp.h - IMG.h * s) / 2;
   const door = { x: ox + DOOR_C.x * s, y: oy + DOOR_C.y * s };
 
-  // The hall covers the screen too; this maps a point in the hall picture to the screen
-  // after the last step in (zoom ROOM_K around 50% / 48%).
+  // The hall covers the screen too. A view of it is a zoom and the hall point at the
+  // centre of the screen, kept inside the picture so no edge ever shows.
   const hs2 = Math.max(vp.w / HALL.w, vp.h / HALL.h);
   const hox = (vp.w - HALL.w * hs2) / 2;
   const hoy = (vp.h - HALL.h * hs2) / 2;
+  const view = (v: { k: number; x: number; y: number }) => {
+    const hw = vp.w / (2 * hs2 * v.k), hh = vp.h / (2 * hs2 * v.k);
+    return { k: v.k, x: Math.min(HALL.w - hw, Math.max(hw, v.x)), y: Math.min(HALL.h - hh, Math.max(hh, v.y)) };
+  };
+  const roomStart = view(ROOM_START);
+  const roomEnd = view(ROOM_END);
+  const toFrame0 = (v: { k: number; x: number; y: number }) => {
+    const f = toFrames([{ k: v.k, ax: vp.w / 2, ay: vp.h / 2, px: hox + v.x * hs2, py: hoy + v.y * hs2 }], vp.w, vp.h);
+    return { scale: f.scale[0], x: f.x[0], y: f.y[0] };
+  };
   const onScreen = (px: number, py: number) => ({
-    x: vp.w * 0.5 + (hox + px * hs2 - vp.w * 0.5) * ROOM_K,
-    y: vp.h * 0.48 + (hoy + py * hs2 - vp.h * 0.48) * ROOM_K,
+    x: vp.w / 2 + roomEnd.k * hs2 * (px - roomEnd.x),
+    y: vp.h / 2 + roomEnd.k * hs2 * (py - roomEnd.y),
   });
 
   // Glass size follows the screen; the hand is scaled so its lens matches.
   const lensR = Math.max(64, Math.min(140, vp.w * 0.085));
   const hs = lensR / HAND.r;
-  const mx = useMotionValue(vp.w * 0.62);
-  const my = useMotionValue(vp.h * 0.42);
-  const x = useSpring(mx, { stiffness: 420, damping: 38, mass: 0.6 });
-  const y = useSpring(my, { stiffness: 420, damping: 38, mass: 0.6 });
-  const [lens, setLens] = useState({ x: vp.w * 0.62, y: vp.h * 0.42 });
+  // Moving the mouse turns your head: the whole view pans toward the pointer, softly.
+  // The hand with the glass only drifts a little and tilts, the way a held hand would.
+  const nx = useMotionValue(0);
+  const ny = useMotionValue(0);
+  const snx = useSpring(nx, { stiffness: 90, damping: 20, mass: 0.9 });
+  const sny = useSpring(ny, { stiffness: 90, damping: 20, mass: 0.9 });
+  const lookX = useTransform(snx, (v) => -v * vp.w * 0.05);
+  const lookY = useTransform(sny, (v) => -v * vp.h * 0.035);
+  const x = useTransform(snx, (v) => vp.w * 0.6 + v * vp.w * 0.06);
+  const y = useTransform(sny, (v) => vp.h * 0.5 + v * vp.h * 0.06);
+  const tilt = useTransform(snx, (v) => v * 6);
+  const [lens, setLens] = useState({ x: vp.w * 0.6, y: vp.h * 0.5, lx: 0, ly: 0 });
   useEffect(() => {
-    const ux = x.on("change", (v) => setLens((p) => ({ ...p, x: v })));
-    const uy = y.on("change", (v) => setLens((p) => ({ ...p, y: v })));
-    return () => { ux(); uy(); };
-  }, [x, y]);
+    const read = () => setLens({ x: x.get(), y: y.get(), lx: lookX.get(), ly: lookY.get() });
+    const offs = [x.on("change", read), y.on("change", read), lookX.on("change", read), lookY.on("change", read)];
+    read();
+    return () => offs.forEach((f) => f());
+  }, [x, y, lookX, lookY]);
 
   const finish = useCallback(() => {
     try { sessionStorage.setItem("bl_intro_seen", "1"); } catch { /* storage can be blocked */ }
@@ -83,6 +104,7 @@ export function Intro({ onDone }: { onDone: () => void }) {
   const go = useCallback(async () => {
     if (started.current) return;
     started.current = true;
+    nx.set(0); ny.set(0); // face the doors again as you start walking
     setPhase("walking");
     const cam = "[data-camera]";
     // Fill the screen with the doors: their height becomes ~88% of the viewport.
@@ -109,13 +131,21 @@ export function Intro({ onDone }: { onDone: () => void }) {
     animate("[data-exposure]", { opacity: 0.9 }, { duration: 0.8, ease: "easeIn" });
     const through = throughPath({ vw: vp.w, vh: vp.h, door, kDoor });
     animate(cam, through.frames, { duration: 1.0, ease: "linear", times: through.times });
-    const inside = walkPath({ steps: 3, startScale: 1.34, endScale: ROOM_K, tx: 0, ty: 0, vw: vp.w, vh: vp.h, slowIn: false, stairs: false });
-    animate("[data-room-cam]", inside.frames, { duration: 1.9, ease: "linear", times: inside.times, delay: 0.6 });
+    const inside = hallPath({ vw: vp.w, vh: vp.h, hs2, hox, hoy, from: roomStart, to: roomEnd });
+    animate("[data-room-cam]", inside.frames, { duration: 2.6, ease: "linear", times: inside.times, delay: 0.55 });
     animate("[data-room]", { opacity: 1 }, { duration: 0.6, delay: 0.55, ease: "easeInOut" });
     await animate("[data-exposure]", { opacity: [0.9, 0.9, 0] }, { duration: 1.6, delay: 0.8, times: [0, 0.25, 1], ease: "easeOut" });
     setPhase("inside");
-    await animate("[data-hold]", { opacity: 1 }, { duration: 0.9 });
-    // Press the button: the ring lights up, the projector flares, the holograms come into focus.
+    await animate("[data-hold]", { opacity: 1 }, { duration: 0.85 });
+    // Press: you lean in a touch as the button goes down, the projector flares, the holograms sharpen.
+    const pressed = toFrames(
+      [0, 0.45, 1].map((q) => {
+        const lean = Math.sin(Math.PI * q);
+        return { k: roomEnd.k * (1 + 0.025 * lean), ax: vp.w / 2, ay: vp.h / 2, px: hox + roomEnd.x * hs2, py: hoy + roomEnd.y * hs2, dy: vp.h * 0.012 * lean };
+      }),
+      vp.w, vp.h,
+    );
+    animate("[data-room-cam]", pressed, { duration: 0.45, ease: "easeInOut" });
     animate("[data-beam]", { opacity: [0, 1, 0.55], scaleY: [0.2, 1.1, 1] }, { duration: 0.8, ease: "easeOut" });
     animate("[data-panel]", { opacity: 1, y: 0, scale: 1 }, { duration: 0.6, delay: stagger(0.15, { startDelay: 0.25 }), ease: "easeOut" });
     await animate("[data-hold]", { opacity: 1 }, { duration: 1.5 });
@@ -166,14 +196,14 @@ export function Intro({ onDone }: { onDone: () => void }) {
     <div
       ref={scope}
       className="fixed inset-0 z-[100] overflow-hidden bg-[#e6ded4]"
-      style={{ cursor: idle ? "none" : "default" }}
-      onPointerMove={(e) => { if (idle) { mx.set(e.clientX); my.set(e.clientY); } }}
-      onPointerDown={(e) => { if (idle && e.pointerType !== "mouse") { mx.set(e.clientX); my.set(e.clientY); } }}
+      style={{ cursor: idle ? "pointer" : "default" }}
+      onPointerMove={(e) => { if (idle) { nx.set((e.clientX / vp.w) * 2 - 1); ny.set((e.clientY / vp.h) * 2 - 1); } }}
       onClick={() => idle && go()}
       role="dialog"
       aria-label="BailLens intro. Press Enter to go inside or Escape to skip."
     >
       {/* the camera: everything that zooms toward the doors */}
+      <motion.div data-look className="absolute inset-0" style={{ x: lookX, y: lookY }}>
       <motion.div data-camera className="absolute inset-0 will-change-transform" style={{ transformOrigin: `${vp.w / 2}px ${vp.h / 2}px` }}>
         <div className="absolute" style={{ left: ox, top: oy, width: IMG.w, height: IMG.h, transform: `scale(${s})`, transformOrigin: "0 0" }}>
           <img src="/intro/courthouse.webp" alt="" className="absolute inset-0 h-full w-full select-none" draggable={false} />
@@ -217,13 +247,15 @@ export function Intro({ onDone }: { onDone: () => void }) {
         </div>
       </motion.div>
 
+      </motion.div>
+
       {/* warm brightness that blooms as the doors open */}
       <motion.div data-exposure initial={{ opacity: 0 }} className="pointer-events-none absolute inset-0" style={{ background: `radial-gradient(circle at ${door.x}px ${door.y}px, #ffffff 0%, #fff3d2 35%, rgba(255,236,190,.6) 70%, rgba(255,236,190,.35) 100%)` }} />
 
       {/* inside the hall: the room, the floating data panels, and the dashboard they become */}
       <motion.div data-room initial={{ opacity: 0 }} className="pointer-events-none absolute inset-0 bg-[#f7f2ec]">
         <motion.div data-room-scene className="absolute inset-0">
-          <motion.div data-room-cam className="absolute inset-0" style={{ transformOrigin: "50% 48%" }}>
+          <motion.div data-room-cam className="absolute inset-0" style={{ transformOrigin: "50% 50%", ...toFrame0(roomStart) }}>
             <img src="/intro/hall.webp" alt="" draggable={false} className="absolute max-w-none select-none" style={{ left: hox, top: hoy, width: HALL.w * hs2, height: HALL.h * hs2 }} />
             {/* the projector beam flaring up from the floor */}
             <motion.div data-beam initial={{ opacity: 0 }} className="absolute" style={{ left: hox + (BEAM.x - 260) * hs2, top: hoy + (BEAM.y - 560) * hs2, width: 520 * hs2, height: 600 * hs2, transformOrigin: "50% 93%", mixBlendMode: "screen", background: "radial-gradient(ellipse 50% 8% at 50% 93%, rgba(230,240,255,.95), rgba(140,180,255,0) 100%), linear-gradient(to top, rgba(150,190,255,.55), rgba(150,190,255,0) 85%)", WebkitMaskImage: "linear-gradient(to right, transparent, #000 30%, #000 70%, transparent)", maskImage: "linear-gradient(to right, transparent, #000 30%, #000 70%, transparent)" }} />
@@ -283,7 +315,7 @@ export function Intro({ onDone }: { onDone: () => void }) {
             height: lensR * 2,
             backgroundImage: bg,
             backgroundSize: `${IMG.w * s * ZOOM}px ${IMG.h * s * ZOOM}px`,
-            backgroundPosition: `${lensR - (lens.x - ox) * ZOOM}px ${lensR - (lens.y - oy) * ZOOM}px`,
+            backgroundPosition: `${lensR - (lens.x - lens.lx - ox) * ZOOM}px ${lensR - (lens.y - lens.ly - oy) * ZOOM}px`,
             boxShadow: "inset 0 0 24px rgba(22,46,81,.35)",
           }}
         />
@@ -294,7 +326,7 @@ export function Intro({ onDone }: { onDone: () => void }) {
         alt=""
         draggable={false}
         className="pointer-events-none absolute left-0 top-0 max-w-none select-none drop-shadow-[0_12px_18px_rgba(0,0,0,.28)]"
-        style={{ width: HAND.w * hs, height: HAND.h * hs, x: useTransformLeft(x, HAND.cx * hs), y: useTransformLeft(y, HAND.cy * hs), transformOrigin: `${HAND.cx * hs}px ${HAND.cy * hs}px` }}
+        style={{ width: HAND.w * hs, height: HAND.h * hs, x: useTransformLeft(x, HAND.cx * hs), y: useTransformLeft(y, HAND.cy * hs), rotate: tilt, transformOrigin: `${HAND.cx * hs}px ${HAND.cy * hs}px` }}
       />
       </motion.div>
 
@@ -446,6 +478,34 @@ function climbPath(o: { vw: number; vh: number; s: number; oy: number; door: { x
   return { frames: toFrames(frames, vw, vh), times, duration: total };
 }
 
+// Inside the hall: four paces from the doorway to the button stand, turning left toward it
+// as you go, so your hand comes into view and lands on the button.
+function hallPath(o: { vw: number; vh: number; hs2: number; hox: number; hoy: number; from: { k: number; x: number; y: number }; to: { k: number; x: number; y: number } }) {
+  const STEPS = 4, n = STEPS * 12;
+  const list: Frame[] = [], times: number[] = [];
+  for (let j = 0; j <= n; j++) {
+    const t = j / n;
+    const p = 1 - (1 - t) ** 2.2; // arrive at walking pace, slow down at the stand
+    const turn = smooth(0.1, 0.95, t); // the head turns toward the stand along the way
+    const u = (t * STEPS) % 1, side = Math.floor(t * STEPS) % 2 ? -1 : 1;
+    const fade = 1 - smooth(0.75, 1, t);
+    const k = o.from.k * Math.pow(o.to.k / o.from.k, p);
+    const fx = o.from.x + (o.to.x - o.from.x) * turn;
+    const fy = o.from.y + (o.to.y - o.from.y) * turn;
+    list.push({
+      k, ax: o.vw / 2, ay: o.vh / 2, px: o.hox + fx * o.hs2, py: o.hoy + fy * o.hs2,
+      dy: -o.vh * 0.012 * (0.5 + 0.5 * Math.cos(2 * Math.PI * u)) * fade * (j ? 1 : 0),
+      dx: o.vw * 0.004 * side * Math.sin(Math.PI * u) * fade,
+      rot: 0.4 * side * Math.sin(Math.PI * u) * fade,
+    });
+    times.push(t);
+  }
+  return toFramesWithTimes(list, times, o.vw, o.vh);
+}
+function toFramesWithTimes(list: Frame[], times: number[], vw: number, vh: number) {
+  return { frames: toFrames(list, vw, vh), times };
+}
+
 // Through the open doors: two paces into the light, the doors' middle held at the centre.
 function throughPath(o: { vw: number; vh: number; door: { x: number; y: number }; kDoor: number }) {
   const list: Frame[] = [], times: number[] = [];
@@ -461,7 +521,7 @@ function throughPath(o: { vw: number; vh: number; door: { x: number; y: number }
 }
 
 // The hand is placed so the centre of its lens sits on the pointer.
-function useTransformLeft(v: ReturnType<typeof useSpring>, offset: number) {
+function useTransformLeft(v: MotionValue<number>, offset: number) {
   const out = useMotionValue(v.get() - offset);
   useEffect(() => v.on("change", (n) => out.set(n - offset)), [v, offset, out]);
   return out;
