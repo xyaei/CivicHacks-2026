@@ -5,8 +5,8 @@ import { explorerTxUrl } from "../api";
 import { href } from "../route";
 import { shortMoney } from "./scale";
 
-export function Panel({ children, className = "" }: { children: React.ReactNode; className?: string }) {
-  return <section className={`rounded-lg border border-[var(--bl-line)] bg-white ${className}`}>{children}</section>;
+export function Panel({ children, className = "", introTarget }: { children: React.ReactNode; className?: string; introTarget?: string }) {
+  return <section data-intro-target={introTarget} className={`rounded-lg border border-[var(--bl-line)] bg-white ${className}`}>{children}</section>;
 }
 
 export function Stat({ value, label, note }: { value: string; label: string; note?: string }) {

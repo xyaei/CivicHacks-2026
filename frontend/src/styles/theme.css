@@ -222,3 +222,14 @@
     line-height: 1.5;
   }
 }
+
+/* dust drifting in the light from the courthouse doors */
+@keyframes intro-mote {
+  0% { transform: translate(0, 0); opacity: 0; }
+  20% { opacity: 0.9; }
+  100% { transform: translate(14px, -46px); opacity: 0; }
+}
+.intro-mote {
+  animation: intro-mote 3.2s ease-in-out infinite;
+  filter: blur(0.5px);
+}

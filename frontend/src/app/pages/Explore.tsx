@@ -87,7 +87,7 @@ export function Explore() {
       </div>
 
       <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_22rem]">
-        <Panel className="p-4 md:p-6">
+        <Panel className="p-4 md:p-6" introTarget="0">
           <UsMap
             stateValues={stateValues}
             selectedState={selected}
@@ -150,7 +150,7 @@ export function Explore() {
             </motion.aside>
           ) : (
             <motion.aside key="all" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: 0.2 }}>
-              <Panel className="p-5">
+              <Panel className="p-5" introTarget="1">
                 <h2 className="font-semibold text-[var(--bl-ink)]">States with data</h2>
                 <ul className="mt-3 divide-y divide-[#eef0f2]">
                   {withData.map((s) => (
@@ -173,7 +173,7 @@ export function Explore() {
                   {!withData.length && <li className="py-4 text-sm text-[var(--bl-ink-2)]">Loading states…</li>}
                 </ul>
               </Panel>
-              <Panel className="mt-4 p-5 text-sm text-[var(--bl-ink-2)]">
+              <Panel className="mt-4 p-5 text-sm text-[var(--bl-ink-2)]" introTarget="2">
                 <p>
                   Each state's records come from a different source, so compare medians and rates, not totals. Massachusetts is a sample of court
                   records; New York is the state's full pretrial dataset for 2023 to 2025.

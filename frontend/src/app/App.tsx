@@ -6,6 +6,20 @@ import { auth, type Me } from "./auth";
 import { Explore } from "./pages/Explore";
 import { Judges } from "./pages/Judges";
 import { Verify } from "./pages/Verify";
+import { Intro } from "./pages/Intro";
+
+// The intro plays once per visit, never for people who ask for reduced motion, and can be
+// replayed with #intro.
+function shouldShowIntro(): boolean {
+  if (window.location.hash === "#intro") return true;
+  if (window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) return false;
+  if (new URLSearchParams(window.location.search).has("verify")) return false;
+  try {
+    return !sessionStorage.getItem("bl_intro_seen");
+  } catch {
+    return true;
+  }
+}
 
 const JudgePortal = lazy(() => import("./pages/JudgePortal").then((m) => ({ default: m.JudgePortal })));
 const GeminiChat = lazy(() => import("./components/GeminiChat").then((m) => ({ default: m.GeminiChat })));
@@ -33,6 +47,7 @@ export default function App() {
   const route = useRoute();
   const [chatOpen, setChatOpen] = useState(false);
   const [me, setMe] = useState<Me | null>(null);
+  const [intro, setIntro] = useState(shouldShowIntro);
 
   useEffect(() => {
     auth.me().then(setMe).catch(() => setMe(null));
@@ -44,7 +59,7 @@ export default function App() {
 
   return (
     <div className="min-h-screen">
-      <header className="sticky top-0 z-30 bg-[var(--bl-navy)] shadow-[0_1px_0_rgba(255,255,255,.08)]">
+      <header data-intro-header className="sticky top-0 z-30 bg-[var(--bl-navy)] shadow-[0_1px_0_rgba(255,255,255,.08)]">
         <div className="mx-auto flex h-16 max-w-[1400px] items-center gap-6 px-4 md:px-8">
           <Wordmark />
           <nav className="flex h-full items-stretch" aria-label="Main">
@@ -88,6 +103,15 @@ export default function App() {
           <a href="https://github.com/xyaei/CivicHacks-2026" className="text-[var(--bl-blue)] hover:underline">Source code</a>
         </div>
       </footer>
+
+      {intro && (
+        <Intro
+          onDone={() => {
+            setIntro(false);
+            if (window.location.hash === "#intro") window.location.hash = "#/explore";
+          }}
+        />
+      )}
 
       {chatOpen && (
         <Suspense fallback={null}>
