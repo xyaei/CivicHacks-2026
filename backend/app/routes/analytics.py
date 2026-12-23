@@ -200,9 +200,15 @@ def judges(
 @router.get("/states")
 def states(date_range: str = Query("all", description="30d | 90d | 6m | 1y | 2y | all")):
     try:
-        return {"states": get_state_summaries(date_range)}
+        states = get_state_summaries(date_range)
     except Exception:
-        return {"states": []}
+        states = [{"state": code, "total_cases": 0, "median_bond": None} for code in ("MA", "NY", "PA")]
+    # Massachusetts has a CSV snapshot, so it still shows when the database is unavailable.
+    for row in states:
+        if row["state"] == "MA" and not row.get("total_cases"):
+            csv_summary = get_summary_from_csv(date_range)
+            row.update(total_cases=csv_summary.get("total_cases", 0), median_bond=csv_summary.get("median_bond"))
+    return {"states": states}
 
 
 def _top_judge(state: str = "MA"):

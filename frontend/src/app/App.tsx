@@ -1,173 +1,99 @@
-import { lazy, Suspense, useState, type ReactNode } from "react";
+import { lazy, Suspense, useEffect, useState } from "react";
 import { motion } from "motion/react";
-import { Navigation } from "./components/Navigation";
-import { MetricsBar } from "./components/MetricsBar";
-import { FilterBar } from "./components/FilterBar";
-import { BailHeatmap } from "./components/BailHeatmap";
-import { BailDistribution } from "./components/BailDistribution";
-import { JudgesSection } from "./components/JudgesSection";
-import { SolanaAuditFeed } from "./components/SolanaAuditFeed";
-import { DashboardPrototype } from "./prototype/DashboardPrototype";
-import { useLanguage } from "./LanguageContext";
+import { MessageCircle, UserRound } from "lucide-react";
+import { href, useRoute, type Route } from "./route";
+import { auth, type Me } from "./auth";
+import { Explore } from "./pages/Explore";
+import { Judges } from "./pages/Judges";
+import { Verify } from "./pages/Verify";
 
+const JudgePortal = lazy(() => import("./pages/JudgePortal").then((m) => ({ default: m.JudgePortal })));
 const GeminiChat = lazy(() => import("./components/GeminiChat").then((m) => ({ default: m.GeminiChat })));
-const JudgeLogin = lazy(() => import("./components/JudgeLogin").then((m) => ({ default: m.JudgeLogin })));
-const JudgeDashboard = lazy(() => import("./components/JudgeDashboard").then((m) => ({ default: m.JudgeDashboard })));
 
-const FADE_IN = { initial: { opacity: 0, y: 6 }, animate: { opacity: 1, y: 0 }, transition: { duration: 0.18, ease: "easeOut" as const } };
+const TABS: { page: Route["page"]; label: string; to: Route }[] = [
+  { page: "explore", label: "Explore", to: { page: "explore" } },
+  { page: "judges", label: "Judges", to: { page: "judges" } },
+  { page: "verify", label: "Verify", to: { page: "verify" } },
+];
 
-function FadeIn({ delay = 0, className, children }: { delay?: number; className?: string; children: ReactNode }) {
+function Wordmark() {
   return (
-    <motion.div className={className} {...FADE_IN} transition={{ ...FADE_IN.transition, delay }}>
-      {children}
-    </motion.div>
+    <a href={href({ page: "explore" })} className="flex items-center gap-2 text-white" aria-label="BailLens home">
+      <svg viewBox="0 0 32 32" className="size-7" aria-hidden>
+        <circle cx="13" cy="13" r="9" fill="none" stroke="#73b3e7" strokeWidth="3" />
+        <path d="M8.5 15.5l3 3 6-7" fill="none" stroke="#ffbe2e" strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round" />
+        <path d="M20 20l7 7" stroke="#73b3e7" strokeWidth="3.4" strokeLinecap="round" />
+      </svg>
+      <span className="text-lg font-extrabold tracking-tight">BailLens</span>
+    </a>
   );
 }
 
-function ViewFallback() {
-  return <div className="min-h-screen bg-gray-100" />;
-}
-
 export default function App() {
-  const { t } = useLanguage();
-  const [dateRange, setDateRange] = useState("all");
-  const [state, setState] = useState(import.meta.env.DEV ? "US" : "MA");
-  const [crime, setCrime] = useState("");
-  const [showLogin, setShowLogin] = useState(false);
-  const [isLoggedIn, setIsLoggedIn] = useState(false);
-  const [loggedInJudge, setLoggedInJudge] = useState("");
+  const route = useRoute();
   const [chatOpen, setChatOpen] = useState(false);
+  const [me, setMe] = useState<Me | null>(null);
 
-  const handleLogout = () => {
-    setIsLoggedIn(false);
-    setShowLogin(false);
-    setLoggedInJudge("");
-  };
-  const handleLogin = (name: string) => {
-    setLoggedInJudge(name);
-    setIsLoggedIn(true);
-  };
-
-  if (isLoggedIn && loggedInJudge) {
-    return (
-      <Suspense fallback={<ViewFallback />}>
-        <JudgeDashboard judgeName={loggedInJudge} onLogout={handleLogout} />
-      </Suspense>
-    );
-  }
-  if (showLogin) {
-    return (
-      <Suspense fallback={<ViewFallback />}>
-        <JudgeLogin onBack={() => setShowLogin(false)} onLogin={handleLogin} />
-      </Suspense>
-    );
-  }
+  useEffect(() => {
+    auth.me().then(setMe).catch(() => setMe(null));
+  }, []);
+  // An email confirmation link lands on /?verify=…; send it to the judge portal.
+  useEffect(() => {
+    if (new URLSearchParams(window.location.search).has("verify") && route.page !== "portal") window.location.hash = "#/judge-portal";
+  }, []);
 
   return (
-    <motion.div
-      className={`${import.meta.env.DEV ? "h-[100svh] overflow-hidden" : "min-h-[100svh]"} overflow-x-hidden bg-gray-100`}
-      initial={{ opacity: 0 }}
-      animate={{ opacity: 1 }}
-      transition={{ duration: 0.18, ease: "easeOut" }}
-    >
-      {!import.meta.env.DEV && (
-        <Navigation onJudgeLoginClick={() => setShowLogin(true)} onChatClick={() => setChatOpen(true)} />
-      )}
+    <div className="min-h-screen">
+      <header className="sticky top-0 z-30 bg-[var(--bl-navy)] shadow-[0_1px_0_rgba(255,255,255,.08)]">
+        <div className="mx-auto flex h-16 max-w-[1400px] items-center gap-6 px-4 md:px-8">
+          <Wordmark />
+          <nav className="flex h-full items-stretch" aria-label="Main">
+            {TABS.map((t) => {
+              const active = route.page === t.page;
+              return (
+                <a key={t.page} href={href(t.to)} aria-current={active ? "page" : undefined} className={`relative flex items-center px-3 text-sm font-semibold ${active ? "text-white" : "text-[#aacdec] hover:text-white"}`}>
+                  {t.label}
+                  {active && <motion.span layoutId="tab" className="absolute inset-x-3 bottom-0 h-[3px] rounded-t bg-[var(--bl-gold)]" />}
+                </a>
+              );
+            })}
+          </nav>
+          <div className="ml-auto flex items-center gap-2">
+            <button type="button" onClick={() => setChatOpen(true)} className="hidden items-center gap-1.5 rounded-md px-3 py-2 text-sm font-semibold text-[#aacdec] hover:text-white sm:flex">
+              <MessageCircle className="size-4" aria-hidden />
+              Ask a question
+            </button>
+            <a href={href({ page: "portal" })} className="flex items-center gap-1.5 rounded-md border border-white/25 px-3 py-1.5 text-sm font-semibold text-white hover:bg-white/10">
+              <UserRound className="size-4" aria-hidden />
+              {me ? me.judge_name : "Judge sign in"}
+            </a>
+          </div>
+        </div>
+      </header>
+
+      <main>
+        {route.page === "explore" && <Explore />}
+        {route.page === "judges" && <Judges state={route.state} judge={route.judge} />}
+        {route.page === "verify" && <Verify recordId={route.recordId} />}
+        {route.page === "portal" && (
+          <Suspense fallback={<p className="p-10 text-center text-sm text-[var(--bl-ink-2)]">Loading…</p>}>
+            <JudgePortal onSession={setMe} />
+          </Suspense>
+        )}
+      </main>
+
+      <footer className="border-t border-[var(--bl-line)] bg-white">
+        <div className="mx-auto flex max-w-[1400px] flex-wrap justify-between gap-4 px-4 py-6 text-sm text-[var(--bl-ink-2)] md:px-8">
+          <p>BailLens shows public court records. Defendant names are never shown.</p>
+          <a href="https://github.com/xyaei/CivicHacks-2026" className="text-[var(--bl-blue)] hover:underline">Source code</a>
+        </div>
+      </footer>
+
       {chatOpen && (
         <Suspense fallback={null}>
           <GeminiChat open={chatOpen} onOpenChange={setChatOpen} />
         </Suspense>
       )}
-
-      {import.meta.env.DEV ? (
-        <DashboardPrototype
-          dateRange={dateRange}
-          onDateRangeChange={setDateRange}
-          state={state}
-          onStateChange={(next) => {
-            setState(next);
-            setCrime("");
-          }}
-          crime={crime}
-          onCrimeChange={setCrime}
-          onReset={() => {
-            setState("US");
-            setDateRange("all");
-            setCrime("");
-          }}
-          onJudgeLoginClick={() => setShowLogin(true)}
-          onChatClick={() => setChatOpen(true)}
-        />
-      ) : (
-        <div className="mx-auto max-w-[1440px] px-4 py-6 md:px-8 md:py-8">
-          <div className="flex flex-col gap-6 lg:flex-row">
-            <div className="min-w-0 flex-1">
-              <FadeIn className="mb-6">
-                <div className="mb-4">
-                  <h1 className="mb-2 text-2xl font-semibold tracking-tight text-gray-900 md:text-3xl">
-                    {t("app_title")}
-                  </h1>
-                  <p className="text-gray-600">
-                    {t("app_subtitle")}
-                  </p>
-                </div>
-              </FadeIn>
-
-              <FadeIn delay={0.04}>
-                <FilterBar
-                  dateRange={dateRange}
-                  onDateRangeChange={setDateRange}
-                  state={state}
-                  onStateChange={(next) => {
-                    setState(next);
-                    setCrime("");
-                  }}
-                  crime={crime}
-                  onCrimeChange={setCrime}
-                  onReset={() => {
-                    setState("MA");
-                    setDateRange("all");
-                    setCrime("");
-                  }}
-                />
-              </FadeIn>
-
-              <FadeIn delay={0.06}>
-                <MetricsBar dateRange={dateRange} state={state} crime={crime} />
-              </FadeIn>
-
-              <FadeIn delay={0.1} className="mb-6">
-                <BailHeatmap
-                  dateRange={dateRange}
-                  state={state}
-                  crime={crime}
-                  onStateChange={(next) => {
-                    setState(next);
-                    setCrime("");
-                  }}
-                />
-              </FadeIn>
-
-              <FadeIn delay={0.12} className="min-h-[400px]">
-                <BailDistribution
-                  dateRange={dateRange}
-                  state={state}
-                  crime={crime}
-                  onCrimeChange={setCrime}
-                />
-              </FadeIn>
-
-              <FadeIn delay={0.14} className="mt-6">
-                <JudgesSection state={state} dateRange={dateRange} crime={crime} />
-              </FadeIn>
-            </div>
-
-            <FadeIn delay={0.06} className="w-full shrink-0 lg:w-72">
-              <SolanaAuditFeed />
-            </FadeIn>
-          </div>
-        </div>
-      )}
-    </motion.div>
+    </div>
   );
 }

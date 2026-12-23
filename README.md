@@ -203,6 +203,28 @@ python pipeline/load_mongo.py --states NY   # load NY through the same pipeline
 
 ---
 
+## Judge accounts
+
+Judges sign up with a court email address, confirm it from an email link, and wait for the
+BailLens team to approve them (a court address alone does not prove who someone is). Every
+sign-in needs the password and a code from an authenticator app; backup codes cover a lost phone.
+
+- Passwords: at least 12 characters, strength checked, refused if they appear in known breaches
+  (Have I Been Pwned range check, so the password never leaves the server). Stored as Argon2id hashes.
+- Authenticator secrets are encrypted with `AUTH_ENCRYPTION_KEY`; codes cannot be reused.
+- Sessions are httpOnly, Secure, SameSite=Strict cookies that last 12 hours.
+- 5 wrong passwords lock an account for 15 minutes; each network is limited to 30 attempts per 15 minutes.
+- The dashboard always shows the signed-in judge; nothing in a request can change that.
+
+Team commands (from `backend/`):
+
+```
+python -m app.auth.admin list
+python -m app.auth.admin approve judge@jud.state.ma.us
+python -m app.auth.admin disable judge@jud.state.ma.us
+python -m app.auth.admin reset-2fa judge@jud.state.ma.us
+```
+
 ## Deploy on Vercel
 
 `vercel.json` deploys the repo as one Vercel project with three services on one domain:

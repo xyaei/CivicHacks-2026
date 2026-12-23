@@ -2,7 +2,19 @@
 
 :root {
   --font-size: 16px;
-  --bl-focus: #0f62fe;
+  --bl-focus: #2378c3;
+  /* BailLens palette (USWDS civic blue) */
+  --bl-paper: #f5f7fa;
+  --bl-ink: #1b1b1b;
+  --bl-ink-2: #565c65;
+  --bl-line: #dfe1e2;
+  --bl-blue: #005ea2;
+  --bl-navy: #162e51;
+  --bl-sky: #d9e8f6;
+  --bl-gold: #ffbe2e;
+  --bl-green: #00a91c;
+  --bl-green-dark: #008817;
+  --bl-red: #d83933;
   --background: #ffffff;
   --foreground: oklch(0.145 0 0);
   --card: #ffffff;
@@ -137,12 +149,14 @@
   html {
     font-size: var(--font-size);
     overflow-x: hidden;
-    font-feature-settings: "zero" 1;
-    font-variant-numeric: slashed-zero tabular-nums;
+    font-variant-numeric: tabular-nums;
   }
 
   body {
     overflow-x: hidden;
+    font-family: var(--bl-font);
+    background: var(--bl-paper);
+    color: var(--bl-ink);
   }
 
   :focus-visible {

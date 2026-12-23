@@ -7,3 +7,7 @@ pandas
 google-genai
 httpx
 openpyxl
+argon2-cffi
+pyotp
+cryptography
+zxcvbn

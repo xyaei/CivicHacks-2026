@@ -1,0 +1,47 @@
+// Hash routes, so links can be shared and the back button works:
+//   #/explore   #/judges   #/judges/MA/Name   #/verify   #/verify/MA-123   #/judge-portal
+import { useEffect, useState } from "react";
+
+export type Route =
+  | { page: "explore" }
+  | { page: "judges"; state?: string; judge?: string }
+  | { page: "verify"; recordId?: string }
+  | { page: "portal" };
+
+export function parseRoute(hash: string): Route {
+  const parts = hash.replace(/^#\/?/, "").split("/").map((p) => decodeURIComponent(p));
+  if (parts[0] === "judges") return { page: "judges", state: parts[1] || undefined, judge: parts[2] || undefined };
+  if (parts[0] === "verify") return { page: "verify", recordId: parts[1] || undefined };
+  if (parts[0] === "judge-portal") return { page: "portal" };
+  return { page: "explore" };
+}
+
+export function href(route: Route): string {
+  switch (route.page) {
+    case "judges":
+      return route.judge ? `#/judges/${encodeURIComponent(route.state || "MA")}/${encodeURIComponent(route.judge)}` : "#/judges";
+    case "verify":
+      return route.recordId ? `#/verify/${encodeURIComponent(route.recordId)}` : "#/verify";
+    case "portal":
+      return "#/judge-portal";
+    default:
+      return "#/explore";
+  }
+}
+
+export function go(route: Route) {
+  window.location.hash = href(route);
+}
+
+export function useRoute(): Route {
+  const [route, setRoute] = useState(() => parseRoute(window.location.hash));
+  useEffect(() => {
+    const onHash = () => {
+      setRoute(parseRoute(window.location.hash));
+      window.scrollTo({ top: 0, behavior: "instant" as ScrollBehavior });
+    };
+    window.addEventListener("hashchange", onHash);
+    return () => window.removeEventListener("hashchange", onHash);
+  }, []);
+  return route;
+}

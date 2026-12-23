@@ -5,6 +5,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from app.routes import analytics, blockchain
 from app.routes import chat
 from app.routes import tts
+from app.routes import auth, judges
 
 app = FastAPI(title="JusticeHack Bail Analytics API")
 
@@ -53,6 +54,10 @@ app.include_router(blockchain.router)
 # Chat and TTS
 app.include_router(chat.router)
 app.include_router(tts.router)
+
+# Judge accounts and judge lookup
+app.include_router(auth.router)
+app.include_router(judges.router)
 
 @app.get("/")
 def root():

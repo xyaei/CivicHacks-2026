@@ -1,0 +1,4 @@
+/* Public Sans: the U.S. Web Design System's open typeface, loaded in index.html. */
+:root {
+  --bl-font: "Public Sans", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+}

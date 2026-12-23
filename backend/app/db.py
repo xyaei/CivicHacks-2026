@@ -31,6 +31,12 @@ if MONGODB_URI:
 
         for problem in ensure_indexes(bail_collection):
             print(f"MongoDB index not created: {problem}")
+        try:
+            from app.auth.store import AuthStore
+
+            AuthStore(db).ensure_indexes()
+        except Exception as exc:
+            print(f"Judge account indexes not created: {exc}")
     except Exception as exc:
         print(f"MongoDB unavailable, analytics will fall back to CSV: {exc}")
         client = None

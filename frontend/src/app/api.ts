@@ -292,3 +292,33 @@ export async function fetchTransactionForRecord(recordId: string): Promise<{ tra
 export async function fetchFundStatus(): Promise<FundStatus> {
   return request("/blockchain/fund-status");
 }
+
+// ---- judge lookup ----
+export interface JudgeCase {
+  record_id: string;
+  case_number: string | null;
+  file_date: string | null;
+  court: string | null;
+  charge: string | null;
+  bond: number | null;
+  cash: number | null;
+  status: string | null;
+  release_decision: string | null;
+  certified: boolean;
+  transaction: string | null;
+}
+
+export interface JudgeCasesPage {
+  judge: string;
+  state: string;
+  total: number;
+  page: number;
+  page_size: number;
+  cases: JudgeCase[];
+  source: string;
+}
+
+export async function fetchJudgeCases(judge: string, state = "MA", page = 1, dateRange = "all"): Promise<JudgeCasesPage> {
+  const params = new URLSearchParams({ judge, state, page: String(page), date_range: dateRange });
+  return request(`/analytics/judge-cases?${params}`);
+}

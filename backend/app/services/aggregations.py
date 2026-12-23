@@ -199,7 +199,7 @@ def get_summary(date_range: str, state: str = "MA", crime: Optional[str] = None)
         if bond:
             out["cases_with_bond"] = bond["n"]
             out["median_bond"] = _median_or_none(bond["values"])
-            out["mean_bond"] = round(bond["mean"], 2)
+            out["mean_bond"] = round(bond["mean"], 2) if bond.get("mean") is not None else None
         cash = next(coll.aggregate(money("cash")), None)
         if cash:
             out["median_cash"] = _median_or_none(cash["values"])
