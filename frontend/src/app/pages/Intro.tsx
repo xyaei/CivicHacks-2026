@@ -8,10 +8,9 @@ const DOOR_C = { x: (DOOR.l + DOOR.r) / 2, y: (DOOR.t + DOOR.b) / 2 };
 // The hand picture (2180 x 1854 px, arm extended off to the bottom right) and its lens.
 const HAND = { w: 2180, h: 1854, cx: 212, cy: 217, r: 181 };
 const ZOOM = 1.9; // how much the glass magnifies
-// The hall inside (1672 x 941 px): the button under the hand, the base of the projector,
+// The hall inside (1672 x 941 px): the base of the projector,
 // and the three holograms that turn into the dashboard.
 const HALL = { w: 1672, h: 941 };
-const BUTTON = { x: 343, y: 614, rx: 64, ry: 40 };
 const BEAM = { x: 860, y: 690 };
 const HOLO = [
   { kind: "map", x: 693, y: 318, w: 262, h: 229 },
@@ -88,13 +87,13 @@ export function Intro({ onDone }: { onDone: () => void }) {
     const cam = "[data-camera]";
     // Fill the screen with the doors: their height becomes ~88% of the viewport.
     const kDoor = (0.88 * vp.h) / ((DOOR.b - DOOR.t) * s);
-    const tx = vp.w / 2 - door.x;
-    const ty = vp.h / 2 - door.y;
     animate("[data-hand]", { y: vp.h * 0.9, rotate: 18, opacity: 0 }, { duration: 0.7, ease: "easeIn" });
     animate("[data-prompt]", { opacity: 0 }, { duration: 0.25 });
-    // Up the stairs on foot: one continuous walk to the doors, step by step.
-    const walk = walkPath({ steps: 9, stumbleAt: 4, endScale: kDoor, tx, ty, vw: vp.w, vh: vp.h });
-    await animate(cam, walk.frames, { duration: 4.2, ease: "linear", times: walk.times });
+    // Climb the stairs one at a time (each stair edge drops out under you), stumble once,
+    // step onto the landing, then walk the last few paces to the doors.
+    const climb = climbPath({ vw: vp.w, vh: vp.h, s, oy, door, kDoor });
+    await animate(cam, climb.frames, { duration: climb.duration, ease: "linear", times: climb.times });
+    await animate("[data-hold]", { opacity: 1 }, { duration: 0.25 });
     setPhase("opening");
     // A crack of light at the seam, then the doors swing in and light pours down the steps.
     await animate("[data-seam]", { opacity: [0, 1] }, { duration: 0.35 });
@@ -108,7 +107,7 @@ export function Intro({ onDone }: { onDone: () => void }) {
     // and your last steps carry on inside, so there is no cut.
     setPhase("entering");
     animate("[data-exposure]", { opacity: 0.9 }, { duration: 0.8, ease: "easeIn" });
-    const through = walkPath({ steps: 2, endScale: 2.6, tx: 0, ty: -40, vw: vp.w, vh: vp.h, from: { scale: kDoor, x: tx, y: ty }, settle: false, stairs: false });
+    const through = throughPath({ vw: vp.w, vh: vp.h, door, kDoor });
     animate(cam, through.frames, { duration: 1.0, ease: "linear", times: through.times });
     const inside = walkPath({ steps: 3, startScale: 1.34, endScale: ROOM_K, tx: 0, ty: 0, vw: vp.w, vh: vp.h, slowIn: false, stairs: false });
     animate("[data-room-cam]", inside.frames, { duration: 1.9, ease: "linear", times: inside.times, delay: 0.6 });
@@ -117,8 +116,6 @@ export function Intro({ onDone }: { onDone: () => void }) {
     setPhase("inside");
     await animate("[data-hold]", { opacity: 1 }, { duration: 0.9 });
     // Press the button: the ring lights up, the projector flares, the holograms come into focus.
-    await animate("[data-press]", { opacity: [0, 1, 0.9], scale: [0.7, 1.15, 1] }, { duration: 0.45, ease: "easeOut" });
-    animate("[data-press-wave]", { opacity: [0.9, 0], scale: [1, 2.6] }, { duration: 0.9, ease: "easeOut" });
     animate("[data-beam]", { opacity: [0, 1, 0.55], scaleY: [0.2, 1.1, 1] }, { duration: 0.8, ease: "easeOut" });
     animate("[data-panel]", { opacity: 1, y: 0, scale: 1 }, { duration: 0.6, delay: stagger(0.15, { startDelay: 0.25 }), ease: "easeOut" });
     await animate("[data-hold]", { opacity: 1 }, { duration: 1.5 });
@@ -177,7 +174,7 @@ export function Intro({ onDone }: { onDone: () => void }) {
       aria-label="BailLens intro. Press Enter to go inside or Escape to skip."
     >
       {/* the camera: everything that zooms toward the doors */}
-      <motion.div data-camera className="absolute inset-0 will-change-transform" style={{ transformOrigin: `${door.x}px ${door.y}px` }}>
+      <motion.div data-camera className="absolute inset-0 will-change-transform" style={{ transformOrigin: `${vp.w / 2}px ${vp.h / 2}px` }}>
         <div className="absolute" style={{ left: ox, top: oy, width: IMG.w, height: IMG.h, transform: `scale(${s})`, transformOrigin: "0 0" }}>
           <img src="/intro/courthouse.webp" alt="" className="absolute inset-0 h-full w-full select-none" draggable={false} />
           {/* what is behind the doors: the hall, bright with light */}
@@ -228,9 +225,6 @@ export function Intro({ onDone }: { onDone: () => void }) {
         <motion.div data-room-scene className="absolute inset-0">
           <motion.div data-room-cam className="absolute inset-0" style={{ transformOrigin: "50% 48%" }}>
             <img src="/intro/hall.webp" alt="" draggable={false} className="absolute max-w-none select-none" style={{ left: hox, top: hoy, width: HALL.w * hs2, height: HALL.h * hs2 }} />
-            {/* the button lighting up under your hand */}
-            <motion.div data-press initial={{ opacity: 0 }} className="absolute rounded-[50%]" style={{ left: hox + (BUTTON.x - BUTTON.rx) * hs2, top: hoy + (BUTTON.y - BUTTON.ry) * hs2, width: BUTTON.rx * 2 * hs2, height: BUTTON.ry * 2 * hs2, mixBlendMode: "screen", background: "radial-gradient(closest-side, rgba(200,225,255,.95), rgba(90,150,255,.55) 60%, rgba(90,150,255,0))" }} />
-            <motion.div data-press-wave initial={{ opacity: 0 }} className="absolute rounded-[50%] border-2" style={{ left: hox + (BUTTON.x - BUTTON.rx) * hs2, top: hoy + (BUTTON.y - BUTTON.ry) * hs2, width: BUTTON.rx * 2 * hs2, height: BUTTON.ry * 2 * hs2, borderColor: "rgba(170,205,255,.9)", boxShadow: "0 0 18px rgba(120,170,255,.8)" }} />
             {/* the projector beam flaring up from the floor */}
             <motion.div data-beam initial={{ opacity: 0 }} className="absolute" style={{ left: hox + (BEAM.x - 260) * hs2, top: hoy + (BEAM.y - 560) * hs2, width: 520 * hs2, height: 600 * hs2, transformOrigin: "50% 93%", mixBlendMode: "screen", background: "radial-gradient(ellipse 50% 8% at 50% 93%, rgba(230,240,255,.95), rgba(140,180,255,0) 100%), linear-gradient(to top, rgba(150,190,255,.55), rgba(150,190,255,0) 85%)", WebkitMaskImage: "linear-gradient(to right, transparent, #000 30%, #000 70%, transparent)", maskImage: "linear-gradient(to right, transparent, #000 30%, #000 70%, transparent)" }} />
           </motion.div>
@@ -311,7 +305,7 @@ export function Intro({ onDone }: { onDone: () => void }) {
         transition={{ delay: 0.8, duration: 0.5 }}
         className="pointer-events-none absolute bottom-8 left-1/2 -translate-x-1/2 rounded-full bg-[#2e3c5a]/80 px-5 py-2.5 text-center text-sm font-semibold text-white backdrop-blur"
       >
-        Look around, then click or press Enter to go inside
+        Click anywhere to go inside
       </motion.p>
 
       <button
@@ -371,6 +365,99 @@ function walkPath(o: {
     times.push(t);
   }
   return { frames: { scale, x, y, rotate }, times };
+}
+
+// The camera keeps one point of the courthouse (the anchor) at a chosen spot on screen
+// while zooming around the screen's centre. This turns "put the door's foot here at this
+// zoom" into the transform values for motion.
+type Frame = { k: number; ax: number; ay: number; px: number; py: number; dx?: number; dy?: number; rot?: number };
+function toFrames(list: Frame[], vw: number, vh: number) {
+  const cx = vw / 2, cy = vh / 2;
+  return {
+    scale: list.map((f) => f.k),
+    x: list.map((f) => f.ax - cx - f.k * (f.px - cx) + (f.dx ?? 0)),
+    y: list.map((f) => f.ay - cy - f.k * (f.py - cy) + (f.dy ?? 0)),
+    rotate: list.map((f) => f.rot ?? 0),
+  };
+}
+const smooth = (a: number, b: number, v: number) => { const t = Math.min(1, Math.max(0, (v - a) / (b - a))); return t * t * (3 - 2 * t); };
+const bump = (u: number, c: number, w: number) => Math.exp(-(((u - c) / w) ** 2));
+
+// Up the stairs and across the landing, in first person.
+// The picture's stairs: the landing edge is at y 802, then a stair about every 23 px.
+function climbPath(o: { vw: number; vh: number; s: number; oy: number; door: { x: number; y: number }; kDoor: number }) {
+  const STAIRS = 6, RISER = 23, STUMBLE = 3;
+  const { vw, vh, s, kDoor } = o;
+  const footX = o.door.x, footY = o.oy + DOOR.b * o.s; // the doors' foot, at zoom 1
+  const kLand = kDoor * 0.62; // zoom once on the landing: the doors fill a bit over half the height
+  // Where the doors' foot sits on screen after climbing i stairs: the stair just climbed is at the bottom edge.
+  const kAt = (i: number) => Math.pow(kLand, i / STAIRS);
+  const yAt = (i: number) => (i === 0 ? footY : vh - kAt(i) * s * (STAIRS - i) * RISER);
+  const xAt = (i: number) => footX + (vw / 2 - footX) * smooth(0, 1, i / STAIRS);
+  const frames: Frame[] = [], times: number[] = [];
+  const durs: number[] = [];
+  for (let i = 0; i < STAIRS; i++) durs.push(i === STUMBLE ? 0.85 : 0.46);
+  const landing = [0.5, 0.5, 0.62];
+  const total = durs.reduce((a, b) => a + b, 0) + landing.reduce((a, b) => a + b, 0);
+  let t0 = 0;
+  const push = (t: number, f: Frame) => { frames.push(f); times.push(t / total); };
+  push(0, { k: 1, ax: footX, ay: footY, px: footX, py: footY });
+  const bobA = vh * 0.012, swayA = vw * 0.004;
+  // the stairs
+  for (let i = 0; i < STAIRS; i++) {
+    const n = 14, side = i % 2 ? -1 : 1;
+    for (let j = 1; j <= n; j++) {
+      const u = j / n;
+      // lift and plant: the body rises onto the next stair in the first two thirds of the step
+      let g = smooth(0.08, 0.62, u);
+      let dy = -bobA * bump(u, 0.72, 0.13); // the head settles as weight lands
+      let rot = 0.5 * side * Math.sin(Math.PI * u);
+      let dx = swayA * side * Math.sin(Math.PI * u);
+      if (i === STUMBLE) {
+        // toe catches the stair: pitch forward and down, a jolt, then push up and recover
+        g = smooth(0.05, 0.3, u) * 0.35 + smooth(0.55, 0.9, u) * 0.65;
+        dy = -vh * 0.07 * bump(u, 0.38, 0.13) + vh * 0.012 * bump(u, 0.6, 0.08);
+        rot = 3.2 * bump(u, 0.4, 0.16) - 1 * bump(u, 0.7, 0.1);
+        dx = vw * 0.012 * bump(u, 0.4, 0.15);
+      }
+      const k = kAt(i) * Math.pow(kAt(i + 1) / kAt(i), g);
+      push(t0 + durs[i] * u, { k, ax: xAt(i) + (xAt(i + 1) - xAt(i)) * g, ay: yAt(i) + (yAt(i + 1) - yAt(i)) * g, px: footX, py: footY, dx, dy, rot });
+    }
+    t0 += durs[i];
+  }
+  // the landing: three flat paces to the doors, slowing on the last
+  const yEnd = vh / 2 + (kDoor * s * (DOOR.b - DOOR.t)) / 2;
+  for (let i = 0; i < landing.length; i++) {
+    const n = 14, side = i % 2 ? 1 : -1;
+    for (let j = 1; j <= n; j++) {
+      const u = j / n;
+      const q = (i + (i === landing.length - 1 ? smooth(0, 1, u) : 0.35 * u + 0.65 * smooth(0, 1, u))) / landing.length;
+      const fade = i === landing.length - 1 ? 1 - smooth(0.3, 1, u) : 1;
+      const k = kLand * Math.pow(kDoor / kLand, q);
+      push(t0 + landing[i] * u, {
+        k, ax: vw / 2, ay: vh + (yEnd - vh) * q, px: footX, py: footY,
+        dy: -bobA * 0.8 * (0.5 + 0.5 * Math.cos(2 * Math.PI * u)) * fade + bobA * 0.8 * (i === 0 ? smooth(0, 0.3, u) - 1 : 0) * 0,
+        dx: swayA * side * Math.sin(Math.PI * u) * fade,
+        rot: 0.35 * side * Math.sin(Math.PI * u) * fade,
+      });
+    }
+    t0 += landing[i];
+  }
+  return { frames: toFrames(frames, vw, vh), times, duration: total };
+}
+
+// Through the open doors: two paces into the light, the doors' middle held at the centre.
+function throughPath(o: { vw: number; vh: number; door: { x: number; y: number }; kDoor: number }) {
+  const list: Frame[] = [], times: number[] = [];
+  const n = 24;
+  for (let j = 0; j <= n; j++) {
+    const t = j / n;
+    const q = t * t * (1.6 - 0.6 * t); // speeds up into the light
+    const u = (t * 2) % 1;
+    list.push({ k: o.kDoor * Math.pow(2.6, q), ax: o.vw / 2, ay: o.vh / 2 - 40 * q, px: o.door.x, py: o.door.y, dy: -o.vh * 0.01 * (0.5 + 0.5 * Math.cos(2 * Math.PI * u)) * (j ? 1 : 0) });
+    times.push(t);
+  }
+  return { frames: toFrames(list, o.vw, o.vh), times };
 }
 
 // The hand is placed so the centre of its lens sits on the pointer.
