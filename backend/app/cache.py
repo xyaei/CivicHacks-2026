@@ -66,6 +66,10 @@ class CacheHeaders:
 
         async def send_with_header(message: Message):
             if message["type"] == "http.response.start" and message.get("status") == 200:
+                old = [v for k, v in message.get("headers", []) if k.lower() == b"cache-control"]
+                if any(b"no-store" in v for v in old):  # a fallback answer the route asked not to keep
+                    await send(message)
+                    return
                 headers = [(k, v) for k, v in message.get("headers", []) if k.lower() != b"cache-control"]
                 headers.append((b"cache-control", value))
                 message = {**message, "headers": headers}

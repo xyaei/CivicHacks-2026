@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends, Query, HTTPException
+from fastapi import APIRouter, Depends, Query, HTTPException, Response
 from pydantic import BaseModel
 
 from app.ratelimit import limit
@@ -204,10 +204,12 @@ def judges(
 
 
 @router.get("/states")
-def states(date_range: str = Query("all", description="30d | 90d | 6m | 1y | 2y | all")):
+def states(response: Response, date_range: str = Query("all", description="30d | 90d | 6m | 1y | 2y | all")):
     try:
         states = get_state_summaries(date_range)
     except Exception:
+        # The database is down: answer from what we have, but don't let the CDN keep it.
+        response.headers["Cache-Control"] = "no-store"
         states = [{"state": code, "total_cases": 0, "median_bond": None} for code in ("MA", "NY", "PA")]
     # Massachusetts has a CSV snapshot, so it still shows when the database is unavailable.
     for row in states:

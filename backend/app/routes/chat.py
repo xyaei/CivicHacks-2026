@@ -4,7 +4,7 @@ from fastapi import APIRouter, Depends, HTTPException
 
 from app.models import ChatRequest
 from app.ratelimit import limit
-from app.services.ai_briefs import MODEL, get_client, language_name
+from app.services.ai_briefs import AIUnavailable, generate, language_name
 from app.services.outliers import detect_judge_outliers
 
 router = APIRouter()
@@ -14,9 +14,16 @@ def _facts() -> str:
     """Numbers the assistant may use. All computed from the data, none written by hand."""
     from app.routes.analytics import _summary
 
-    summary = _summary("all")
-    patterns = detect_judge_outliers()[:25]
-    return json.dumps({"summary": summary, "judge_patterns": patterns}, default=str)
+    facts: dict = {}
+    try:
+        facts["summary"] = _summary("all")
+    except Exception:
+        facts["summary"] = "not available right now"
+    try:
+        facts["judge_patterns"] = detect_judge_outliers()[:25]
+    except Exception:
+        facts["judge_patterns"] = []
+    return json.dumps(facts, default=str)
 
 
 @router.post("/chat", dependencies=[Depends(limit())])
@@ -47,7 +54,6 @@ Rules:
 <question>{question}</question>
 """
     try:
-        response = get_client().models.generate_content(model=MODEL, contents=prompt)
-    except RuntimeError as e:
+        return {"response": generate(prompt)}
+    except AIUnavailable as e:
         raise HTTPException(status_code=503, detail=str(e))
-    return {"response": response.text}
