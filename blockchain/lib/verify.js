@@ -1,6 +1,6 @@
 // Answers "can this record be trusted?" by recomputing its hash and comparing with the chain.
-const { matchingVersion, hashRecord } = require("./recordHash");
-const { rootFromProof } = require("./merkle");
+const { matchingVersion, hashRecord, recordIdFor } = require("./recordHash");
+const { buildTree, rootFromProof } = require("./merkle");
 const { explorerTx } = require("./config");
 
 const RECORD_ID = /^[A-Za-z]{1,4}-[A-Za-z0-9._-]{1,64}$/;
@@ -37,7 +37,23 @@ async function safeFetch(chain, id) {
 //   pending        record exists but has not been certified yet
 //   not_found      no record and no on-chain entry
 //   onchain_only   on-chain entry exists but the database could not be checked
-async function verifyRecord(recordId, { chain, cases }) {
+// The record's Merkle proof: stored on the record by the first batch format, otherwise
+// rebuilt from the batch's leaves. null if the batch is missing or the record is not in it.
+async function proofFor(doc, batches) {
+  if (Array.isArray(doc.solana_merkle_proof)) return { proof: doc.solana_merkle_proof, leaf: doc.solana_hash };
+  if (!batches) return null;
+  const batch = await batches.findOne({ _id: doc.solana_batch_id });
+  if (!batch) return null;
+  // required here to avoid a circular require (batch.js uses sync.js, which this file does not)
+  const { batchLeaves } = require("./batch");
+  const leaves = batchLeaves(batch);
+  const i = doc.solana_merkle_index;
+  if (!Number.isInteger(i) || !leaves[i]) return null;
+  if (leaves[i].record_id && leaves[i].record_id !== recordIdFor(doc)) return null;
+  return { proof: buildTree(leaves.map((l) => l.hash)).proofs[i], leaf: leaves[i].hash };
+}
+
+async function verifyRecord(recordId, { chain, cases, batches }) {
   if (!isValidRecordId(recordId)) return { record_id: recordId, status: "invalid_id" };
   const doc = cases ? await findCase(cases, recordId) : null;
   const base = { record_id: recordId };
@@ -46,12 +62,13 @@ async function verifyRecord(recordId, { chain, cases }) {
   if (doc && doc.solana_mode === "merkle" && doc.solana_batch_id) {
     const entry = await safeFetch(chain, doc.solana_batch_id);
     const computed = hashRecord(doc);
+    const found = await proofFor(doc, batches);
     const out = {
       ...base,
       mode: "merkle",
       batch_id: doc.solana_batch_id,
       computed_hash: computed,
-      proof: doc.solana_merkle_proof,
+      proof: found && found.proof,
     };
     if (!entry) return { ...out, status: "pending" };
     Object.assign(out, {
@@ -60,7 +77,8 @@ async function verifyRecord(recordId, { chain, cases }) {
       authority: entry.authority,
     });
     if (entry.authority !== chain.walletKey) return { ...out, status: "untrusted" };
-    const root = rootFromProof(computed, doc.solana_merkle_proof);
+    if (!found) return { ...out, status: "mismatch", detail: "batch record missing from the database" };
+    const root = rootFromProof(computed, found.proof);
     return { ...out, status: root === entry.recordHash ? "verified" : "mismatch", hash_version: doc.hash_version };
   }
 

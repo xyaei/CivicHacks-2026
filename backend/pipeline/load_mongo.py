@@ -38,9 +38,10 @@ def backfill_massachusetts(db) -> int:
     for doc in cases.find({"state": "MA", "id": {"$exists": True}, "record_id": {"$exists": False}}, {"_id": 1, "id": 1}):
         cases.update_one({"_id": doc["_id"]}, {"$set": {"record_id": f"MA-{doc['id']}"}})
         tagged += 1
-    cases.create_index("record_id", unique=True, partialFilterExpression={"record_id": {"$type": "string"}})
-    for field in ("state", "canonical_county", "solana_status"):
-        cases.create_index(field)
+    from app.indexes import ensure_indexes
+
+    for problem in ensure_indexes(cases):
+        print(f"index not created: {problem}")
     return tagged
 
 

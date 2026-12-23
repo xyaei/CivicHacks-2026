@@ -73,7 +73,7 @@ app.get("/health", (req, res) => {
 app.get(
   "/verify/:record_id",
   route(async (req, res) => {
-    const result = await verifyRecord(req.params.record_id, { chain, cases: dbHandles && dbHandles.cases });
+    const result = await verifyRecord(req.params.record_id, { chain, cases: dbHandles && dbHandles.cases, batches: dbHandles && dbHandles.batches });
     res.status(result.status === "invalid_id" ? 400 : 200).json(result);
   })
 );
@@ -127,7 +127,7 @@ app.post(
       if (watcher) await watcher.flush();
       else if (chain.canWrite) await certifyPending({ chain, cases: dbHandles.cases, batches: dbHandles.batches, maxBatches: 1 });
       // with no keypair here, the scheduled sync certifies it
-      return res.json({ record_id: recordId, ...(await verifyRecord(recordId, { chain, cases: dbHandles.cases })) });
+      return res.json({ record_id: recordId, ...(await verifyRecord(recordId, { chain, cases: dbHandles.cases, batches: dbHandles.batches })) });
     }
     const status = await syncRecord(doc, { chain, cases: dbHandles.cases });
     const fresh = await dbHandles.cases.findOne({ _id: doc._id }, { projection: { solana_hash: 1, solana_tx: 1, solana_error: 1 } });

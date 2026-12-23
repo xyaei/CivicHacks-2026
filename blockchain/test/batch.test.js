@@ -118,3 +118,49 @@ test("record changed between tree build and chain write is left pending, then ce
   assert.equal(second.certified, 1);
   assert.equal(hashRecord(env.cases.store[1]), env.cases.store[1].solana_hash);
 });
+
+test("compact storage: no proof on records, leaves stored once per batch", async () => {
+  const docs = Array.from({ length: 300 }, (_, i) => ny(`S${i}`, { bond: 100 + i }));
+  const env = setup(docs);
+  await certifyPending(env);
+  const batch = env.batches.store[0];
+  assert.equal(batch.leaf_hashes.length, 300 * 64);
+  assert.equal(batch.record_ids.length, 300);
+  assert.equal(batch.proofs, undefined);
+  for (const doc of env.cases.store) {
+    assert.equal(doc.solana_merkle_proof, undefined);
+    assert.equal(doc.solana_merkle_root, undefined);
+  }
+  for (const id of ["NY-S0", "NY-S150", "NY-S299"]) assert.equal((await verifyRecord(id, env)).status, "verified", id);
+});
+
+test("verification needs the batch: without it a record is not reported as verified", async () => {
+  const env = setup([ny("A1"), ny("A2")]);
+  await certifyPending(env);
+  const v = await verifyRecord("NY-A1", { chain: env.chain, cases: env.cases, batches: fakeCollection() });
+  assert.equal(v.status, "mismatch");
+});
+
+test("first-format batches (records + stored proofs) still verify and finish", async () => {
+  const { buildTree } = require("../lib/merkle");
+  const docs = [ny("OLD1"), ny("OLD2"), ny("OLD3")];
+  const env = setup(docs);
+  const store = env.cases.store;
+  const records = store.map((d) => ({ _id: d._id, record_id: d.record_id, hash: hashRecord(d), record_version: 1 }));
+  const { root, proofs } = buildTree(records.map((r) => r.hash));
+  await env.batches.insertOne({ _id: "B20261222T2306-aaaaaa", root, records, proofs, size: 3, status: "pending" });
+  const [r] = await certifyPending(env);
+  assert.equal(r.certified, 3);
+  // a record certified before this change, with its proof still stored on it
+  const legacy = store[0];
+  legacy.solana_merkle_proof = proofs[0];
+  assert.equal((await verifyRecord("NY-OLD1", env)).status, "verified");
+  assert.equal((await verifyRecord("NY-OLD2", env)).status, "verified");
+});
+
+test("legacy Massachusetts rows with only a numeric id are certified and verify", async () => {
+  const env = setup([ma(7), ma(8)]);
+  const [r] = await certifyPending(env);
+  assert.equal(r.certified, 2);
+  assert.equal((await verifyRecord("MA-7", env)).status, "verified");
+});

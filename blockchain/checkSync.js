@@ -10,7 +10,7 @@ const { verifyRecord } = require("./lib/verify");
 async function main() {
   const at = process.argv.indexOf("--sample");
   const sampleSize = at >= 0 ? Number(process.argv[at + 1]) : 20;
-  const { cases } = await connectDb();
+  const { cases, batches } = await connectDb();
 
   const total = await cases.countDocuments();
   const byStatus = await cases.aggregate([{ $group: { _id: "$solana_status", n: { $sum: 1 } } }]).toArray();
@@ -22,7 +22,7 @@ async function main() {
   let good = 0;
   for (const doc of sample) {
     const id = recordIdFor(doc);
-    const result = await verifyRecord(id, { chain, cases });
+    const result = await verifyRecord(id, { chain, cases, batches });
     if (result.status === "verified") good++;
     else console.log(`  ${id}: FAILED spot check (${result.status})`);
   }
