@@ -115,7 +115,7 @@ export function JudgePortal({ onSession }: { onSession: (me: Me | null) => void 
 }
 
 function ErrorText({ text }: { text: string | null }) {
-  return text ? <p role="alert" className="rounded-md bg-[#fbeaea] px-3 py-2 text-sm text-[#b50909]">{text}</p> : null;
+  return text ? <p role="alert" className="rounded-md bg-[#fbeaea] px-3 py-2 text-sm text-[#a8403d]">{text}</p> : null;
 }
 
 function PasswordField({ value, onChange, label, autoComplete, id }: { value: string; onChange: (v: string) => void; label: string; autoComplete: string; id: string }) {
@@ -207,7 +207,7 @@ function SignUp({ onDone, onSignIn }: { onDone: (email: string) => void; onSignI
   const domainOk = !cfg || cfg.email_domains.some((d) => email.toLowerCase().endsWith("@" + d));
   const judgeOk = judges.includes(judge);
   const ready = email && domainOk && judgeOk && s.level >= 3 && password === confirm;
-  const colors = ["#dfe1e2", "#d83933", "#ffbe2e", "#2378c3", "#00a91c"];
+  const colors = ["#e6ded3", "#b9473f", "#c89460", "#5f83bd", "#3f8f5a"];
 
   return (
     <form
@@ -230,7 +230,7 @@ function SignUp({ onDone, onSignIn }: { onDone: (email: string) => void; onSignI
       <div>
         <label htmlFor="su-email" className="mb-1 block text-sm font-medium">Court email</label>
         <input id="su-email" type="email" value={email} onChange={(e) => setEmail(e.target.value)} autoComplete="username" className={input} required />
-        {cfg && <p className={`mt-1 text-xs ${email && !domainOk ? "text-[#b50909]" : "text-[var(--bl-ink-2)]"}`}>Use an address ending in {cfg.email_domains.map((d) => "@" + d).join(" or ")}.</p>}
+        {cfg && <p className={`mt-1 text-xs ${email && !domainOk ? "text-[#a8403d]" : "text-[var(--bl-ink-2)]"}`}>Use an address ending in {cfg.email_domains.map((d) => "@" + d).join(" or ")}.</p>}
       </div>
       <div className="grid grid-cols-[7rem_1fr] gap-2">
         <div>
@@ -244,7 +244,7 @@ function SignUp({ onDone, onSignIn }: { onDone: (email: string) => void; onSignI
           <label htmlFor="su-judge" className="mb-1 block text-sm font-medium">Your name as it appears in court records</label>
           <input id="su-judge" list="judge-names" value={judge} onChange={(e) => setJudge(e.target.value)} className={input} autoComplete="off" placeholder="Start typing" />
           <datalist id="judge-names">{judges.map((j) => <option key={j} value={j} />)}</datalist>
-          {judge && !judgeOk && <p className="mt-1 text-xs text-[#b50909]">Pick your name from the suggestions.</p>}
+          {judge && !judgeOk && <p className="mt-1 text-xs text-[#a8403d]">Pick your name from the suggestions.</p>}
         </div>
       </div>
       <div>
@@ -258,7 +258,7 @@ function SignUp({ onDone, onSignIn }: { onDone: (email: string) => void; onSignI
       </div>
       <div>
         <PasswordField id="su-confirm" label="Type it again" value={confirm} onChange={setConfirm} autoComplete="new-password" />
-        {confirm && confirm !== password && <p className="mt-1 text-xs text-[#b50909]">The passwords don't match.</p>}
+        {confirm && confirm !== password && <p className="mt-1 text-xs text-[#a8403d]">The passwords don't match.</p>}
       </div>
       <ErrorText text={error} />
       <button type="submit" className={primary} disabled={!ready || busy}>{busy ? "Creating account…" : "Create account"}</button>
@@ -295,7 +295,7 @@ function MfaSetup({ pending, onDone, onExpired }: { pending: string; onDone: (co
       .then(async (r) => {
         setSecret(r.secret);
         // drawn here in the browser: the secret is never sent to a QR service
-        setQr(await QRCode.toDataURL(r.otpauth_uri, { margin: 1, width: 220, color: { dark: "#162e51", light: "#ffffff" } }));
+        setQr(await QRCode.toDataURL(r.otpauth_uri, { margin: 1, width: 220, color: { dark: "#2e3c5a", light: "#ffffff" } }));
       })
       .catch(onExpired);
   }, [pending]);
@@ -316,13 +316,13 @@ function MfaSetup({ pending, onDone, onExpired }: { pending: string; onDone: (co
     >
       <h2 className="text-xl font-bold text-[var(--bl-navy)]">Set up your authenticator</h2>
       <p className="text-sm text-[var(--bl-ink-2)]">Scan this with Google Authenticator, Microsoft Authenticator, 1Password or a similar app. You'll need a code from it each time you sign in.</p>
-      <div className="grid place-items-center rounded-md bg-[#f5f8fb] p-4">
-        {qr ? <img src={qr} alt="QR code for your authenticator app" width={220} height={220} /> : <div className="size-[220px] animate-pulse rounded bg-[#e6ebf0]" />}
+      <div className="grid place-items-center rounded-md bg-[#f6f1ea] p-4">
+        {qr ? <img src={qr} alt="QR code for your authenticator app" width={220} height={220} /> : <div className="size-[220px] animate-pulse rounded bg-[#ebe5dc]" />}
       </div>
       {secret && (
         <details className="text-sm">
           <summary className="cursor-pointer text-[var(--bl-blue)]">Can't scan? Enter this key instead</summary>
-          <p className="mt-2 break-all rounded bg-[#f5f8fb] p-2 text-center font-semibold tracking-wider">{grouped}</p>
+          <p className="mt-2 break-all rounded bg-[#f6f1ea] p-2 text-center font-semibold tracking-wider">{grouped}</p>
         </details>
       )}
       <div>
@@ -378,7 +378,7 @@ function BackupCodes({ codes, onDone }: { codes: string[]; onDone: () => void })
     <div className="space-y-4">
       <h2 className="text-xl font-bold text-[var(--bl-navy)]">Save your backup codes</h2>
       <p className="text-sm text-[var(--bl-ink-2)]">If you lose your phone, sign in with one of these. Each works once. They won't be shown again.</p>
-      <ul className="grid grid-cols-2 gap-2 rounded-md bg-[#f5f8fb] p-4 text-center font-semibold tracking-wide tabular-nums">
+      <ul className="grid grid-cols-2 gap-2 rounded-md bg-[#f6f1ea] p-4 text-center font-semibold tracking-wide tabular-nums">
         {codes.map((c) => <li key={c}>{c}</li>)}
       </ul>
       <div className="flex gap-2">
@@ -410,7 +410,7 @@ function Dashboard({ me, onSignOut }: { me: Me; onSignOut: () => void }) {
         <button type="button" onClick={onSignOut} className="rounded-md border border-[var(--bl-line)] bg-white px-4 py-2 text-sm font-semibold hover:border-[var(--bl-blue)]">Sign out</button>
       </div>
       {me.backup_codes_left <= 3 && (
-        <p className="mb-4 rounded-md bg-[#faf3d1] px-4 py-3 text-sm text-[#7a591a]">
+        <p className="mb-4 rounded-md bg-[#f6ecdf] px-4 py-3 text-sm text-[#8a5f2f]">
           You have {me.backup_codes_left} backup codes left. Ask the BailLens team to reset your two-step sign-in to get new ones.
         </p>
       )}

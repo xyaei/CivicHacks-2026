@@ -21,12 +21,12 @@ export function Stat({ value, label, note }: { value: string; label: string; not
 
 const PILL: Record<string, { text: string; cls: string; Icon: typeof ShieldCheck }> = {
   verified: { text: "Verified", cls: "bg-[#ecf3ec] text-[var(--bl-green-dark)]", Icon: ShieldCheck },
-  pending: { text: "Not certified yet", cls: "bg-[#f0f0f0] text-[var(--bl-ink-2)]", Icon: Clock },
-  mismatch: { text: "Changed since certified", cls: "bg-[#f9e0e0] text-[#b50909]", Icon: ShieldAlert },
-  untrusted: { text: "Unknown signer", cls: "bg-[#faf3d1] text-[#7a591a]", Icon: ShieldAlert },
-  not_found: { text: "Not found", cls: "bg-[#f0f0f0] text-[var(--bl-ink-2)]", Icon: ShieldAlert },
-  onchain_only: { text: "On chain only", cls: "bg-[#faf3d1] text-[#7a591a]", Icon: ShieldAlert },
-  invalid_id: { text: "Not a record ID", cls: "bg-[#f0f0f0] text-[var(--bl-ink-2)]", Icon: ShieldAlert },
+  pending: { text: "Not certified yet", cls: "bg-[#f1ece5] text-[var(--bl-ink-2)]", Icon: Clock },
+  mismatch: { text: "Changed since certified", cls: "bg-[#f9e0e0] text-[#a8403d]", Icon: ShieldAlert },
+  untrusted: { text: "Unknown signer", cls: "bg-[#f6ecdf] text-[#8a5f2f]", Icon: ShieldAlert },
+  not_found: { text: "Not found", cls: "bg-[#f1ece5] text-[var(--bl-ink-2)]", Icon: ShieldAlert },
+  onchain_only: { text: "On chain only", cls: "bg-[#f6ecdf] text-[#8a5f2f]", Icon: ShieldAlert },
+  invalid_id: { text: "Not a record ID", cls: "bg-[#f1ece5] text-[var(--bl-ink-2)]", Icon: ShieldAlert },
 };
 
 export function StatusPill({ status }: { status: VerifyStatus | string }) {
@@ -62,7 +62,7 @@ export function Benchmark({ rows, minCases = 10, youLabel = "This judge" }: { ro
     <div>
       <div className="mb-3 flex gap-4 text-xs text-[var(--bl-ink-2)]">
         <span className="inline-flex items-center gap-1.5"><span className="h-2.5 w-4 rounded-sm bg-[var(--bl-blue)]" />{youLabel}</span>
-        <span className="inline-flex items-center gap-1.5"><span className="h-2.5 w-4 rounded-sm bg-[#a9aeb1]" />Other judges</span>
+        <span className="inline-flex items-center gap-1.5"><span className="h-2.5 w-4 rounded-sm bg-[#bdb5aa]" />Other judges</span>
       </div>
       <ul className="space-y-4">
         {rows.map((r, i) => (
@@ -73,10 +73,10 @@ export function Benchmark({ rows, minCases = 10, youLabel = "This judge" }: { ro
             </div>
             {[
               { v: r.your, n: r.yourCount, color: "var(--bl-blue)" },
-              { v: r.peers, n: r.peerCount, color: "#a9aeb1" },
+              { v: r.peers, n: r.peerCount, color: "#bdb5aa" },
             ].map((bar, j) => (
               <div key={j} className="mt-1 flex items-center gap-2">
-                <div className="h-3 flex-1 overflow-hidden rounded-sm bg-[#f0f2f4]">
+                <div className="h-3 flex-1 overflow-hidden rounded-sm bg-[#f3eee7]">
                   <motion.div
                     className="h-full rounded-sm"
                     style={{ background: bar.color }}
@@ -113,7 +113,7 @@ export function CaseTable({ cases }: { cases: JudgeCase[] }) {
         </thead>
         <tbody>
           {cases.map((c) => (
-            <tr key={c.record_id} className="border-b border-[#eef0f2] align-top">
+            <tr key={c.record_id} className="border-b border-[#eee7dd] align-top">
               <td className="whitespace-nowrap py-2 pr-3 tabular-nums">{c.file_date ?? "—"}</td>
               <td className="py-2 pr-3">{c.court ?? "—"}</td>
               <td className="max-w-[18rem] py-2 pr-3">{c.charge ?? "—"}</td>

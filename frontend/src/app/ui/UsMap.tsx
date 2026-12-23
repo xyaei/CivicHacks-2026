@@ -129,7 +129,7 @@ export function UsMap({ stateValues, selectedState, onSelectState, countyValues,
       >
         <defs>
           <filter id="lift" x="-20%" y="-20%" width="140%" height="140%">
-            <feDropShadow dx="0" dy={2 / zoom} stdDeviation={3 / zoom} floodColor="#162e51" floodOpacity="0.28" />
+            <feDropShadow dx="0" dy={2 / zoom} stdDeviation={3 / zoom} floodColor="#2e3c5a" floodOpacity="0.28" />
           </filter>
         </defs>
         <rect x={-2000} y={-2000} width={5000} height={5000} fill="transparent" onClick={() => selectedState && onSelectState(null)} />
@@ -205,7 +205,7 @@ export function UsMap({ stateValues, selectedState, onSelectState, countyValues,
                   key={f.id}
                   d={f.d}
                   fill={enough ? bailColor(v!.median) : NO_DATA}
-                  stroke={lit ? "#ffbe2e" : "#ffffff"}
+                  stroke={lit ? "#c89460" : "#ffffff"}
                   strokeWidth={lit ? 3 : 1}
                   vectorEffect="non-scaling-stroke"
                   className="transition-[stroke] duration-150"
@@ -228,13 +228,13 @@ export function UsMap({ stateValues, selectedState, onSelectState, countyValues,
           <p className="text-sm font-semibold">{tip.title}</p>
           {tip.value && tip.value.cases > 0 ? (
             <>
-              <p className="mt-0.5 text-xs text-[#d9e8f6]">
+              <p className="mt-0.5 text-xs text-[#e1e9f6]">
                 {tip.value.cases >= minCases && tip.value.median !== null ? `Median bail ${shortMoney(tip.value.median)}` : "Too few cases for a median"}
               </p>
-              <p className="text-xs text-[#d9e8f6]">{tip.value.cases.toLocaleString()} cases</p>
+              <p className="text-xs text-[#e1e9f6]">{tip.value.cases.toLocaleString()} cases</p>
             </>
           ) : (
-            <p className="mt-0.5 text-xs text-[#d9e8f6]">No data yet</p>
+            <p className="mt-0.5 text-xs text-[#e1e9f6]">No data yet</p>
           )}
         </div>
       )}

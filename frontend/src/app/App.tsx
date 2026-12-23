@@ -33,11 +33,7 @@ const TABS: { page: Route["page"]; label: string; to: Route }[] = [
 function Wordmark() {
   return (
     <a href={href({ page: "explore" })} className="flex items-center gap-2 text-white" aria-label="BailLens home">
-      <svg viewBox="0 0 32 32" className="size-7" aria-hidden>
-        <circle cx="13" cy="13" r="9" fill="none" stroke="#73b3e7" strokeWidth="3" />
-        <path d="M8.5 15.5l3 3 6-7" fill="none" stroke="#ffbe2e" strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round" />
-        <path d="M20 20l7 7" stroke="#73b3e7" strokeWidth="3.4" strokeLinecap="round" />
-      </svg>
+      <img src="/logo.webp" alt="" className="size-9 drop-shadow-[0_2px_4px_rgba(0,0,0,.25)]" width={36} height={36} />
       <span className="text-lg font-extrabold tracking-tight">BailLens</span>
     </a>
   );
@@ -59,14 +55,14 @@ export default function App() {
 
   return (
     <div className="min-h-screen">
-      <header data-intro-header className="sticky top-0 z-30 bg-[var(--bl-navy)] shadow-[0_1px_0_rgba(255,255,255,.08)]">
+      <header data-intro-header className="sticky top-0 z-30 bg-[linear-gradient(100deg,#3d5684,#2e3c5a_55%,#283550)] shadow-[0_1px_0_rgba(255,255,255,.08),0_6px_18px_rgba(46,60,90,.18)]">
         <div className="mx-auto flex h-16 max-w-[1400px] items-center gap-6 px-4 md:px-8">
           <Wordmark />
           <nav className="flex h-full items-stretch" aria-label="Main">
             {TABS.map((t) => {
               const active = route.page === t.page;
               return (
-                <a key={t.page} href={href(t.to)} aria-current={active ? "page" : undefined} className={`relative flex items-center px-3 text-sm font-semibold ${active ? "text-white" : "text-[#aacdec] hover:text-white"}`}>
+                <a key={t.page} href={href(t.to)} aria-current={active ? "page" : undefined} className={`relative flex items-center px-3 text-sm font-semibold ${active ? "text-white" : "text-[#c5d4ec] hover:text-white"}`}>
                   {t.label}
                   {active && <motion.span layoutId="tab" className="absolute inset-x-3 bottom-0 h-[3px] rounded-t bg-[var(--bl-gold)]" />}
                 </a>
@@ -74,7 +70,7 @@ export default function App() {
             })}
           </nav>
           <div className="ml-auto flex items-center gap-2">
-            <button type="button" onClick={() => setChatOpen(true)} className="hidden items-center gap-1.5 rounded-md px-3 py-2 text-sm font-semibold text-[#aacdec] hover:text-white sm:flex">
+            <button type="button" onClick={() => setChatOpen(true)} className="hidden items-center gap-1.5 rounded-md px-3 py-2 text-sm font-semibold text-[#c5d4ec] hover:text-white sm:flex">
               <MessageCircle className="size-4" aria-hidden />
               Ask a question
             </button>

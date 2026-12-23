@@ -71,7 +71,7 @@ export function Verify({ recordId }: { recordId?: string }) {
       <Panel className="mt-6 p-5 md:p-6">
         <h2 className="font-semibold">Recently certified</h2>
         <p className="mt-1 text-sm text-[var(--bl-ink-2)]">Open any transaction on Solana Explorer to see the fingerprint that was written, and when.</p>
-        <ul className="mt-4 divide-y divide-[#eef0f2]">
+        <ul className="mt-4 divide-y divide-[#eee7dd]">
           {(feed ?? []).map((r) => (
             <li key={r.record_id} className="flex flex-wrap items-center justify-between gap-3 py-3">
               <div>
@@ -120,7 +120,7 @@ function Trace({ result }: { result: VerifyRecordResult }) {
             transition={{ delay: reduce ? 0 : 0.15 * i }}
           >
             {i < steps.length - 1 && <span className="absolute left-[13px] top-7 h-[calc(100%-1.5rem)] w-px bg-[var(--bl-line)]" aria-hidden />}
-            <span className={`grid size-7 shrink-0 place-items-center rounded-full ${s.done ? "bg-[var(--bl-green)] text-white" : "bg-[#eef0f2] text-[var(--bl-ink-2)]"}`}>
+            <span className={`grid size-7 shrink-0 place-items-center rounded-full ${s.done ? "bg-[var(--bl-green)] text-white" : "bg-[#eee7dd] text-[var(--bl-ink-2)]"}`}>
               {s.done ? <Check className="size-4" aria-hidden /> : <X className="size-4" aria-hidden />}
             </span>
             <div>

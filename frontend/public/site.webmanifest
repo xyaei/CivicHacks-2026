@@ -1,0 +1,11 @@
+{
+  "name": "BailLens",
+  "short_name": "BailLens",
+  "icons": [
+    { "src": "/icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "/icon-512.png", "sizes": "512x512", "type": "image/png" }
+  ],
+  "theme_color": "#2e3c5a",
+  "background_color": "#f7f2ec",
+  "display": "standalone"
+}

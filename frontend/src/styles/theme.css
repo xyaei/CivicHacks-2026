@@ -2,19 +2,21 @@
 
 :root {
   --font-size: 16px;
-  --bl-focus: #2378c3;
-  /* BailLens palette (USWDS civic blue) */
-  --bl-paper: #f5f7fa;
-  --bl-ink: #1b1b1b;
-  --bl-ink-2: #565c65;
-  --bl-line: #dfe1e2;
-  --bl-blue: #005ea2;
-  --bl-navy: #162e51;
-  --bl-sky: #d9e8f6;
-  --bl-gold: #ffbe2e;
-  --bl-green: #00a91c;
-  --bl-green-dark: #008817;
-  --bl-red: #d83933;
+  --bl-focus: #5f83bd;
+  /* BailLens palette, from the app icon: sky to slate navy, marble, bronze gold */
+  --bl-paper: #f7f2ec;
+  --bl-ink: #1f2840;
+  --bl-ink-2: #5e6577;
+  --bl-line: #e6ded3;
+  --bl-blue: #4a6aa3;
+  --bl-navy: #2e3c5a;
+  --bl-sky: #e1e9f6;
+  --bl-blue-2: #5f83bd;
+  --bl-stone: #efe6da;
+  --bl-gold: #c89460;
+  --bl-green: #3f8f5a;
+  --bl-green-dark: #2f7447;
+  --bl-red: #b9473f;
   --background: #ffffff;
   --foreground: oklch(0.145 0 0);
   --card: #ffffff;
@@ -155,7 +157,7 @@
   body {
     overflow-x: hidden;
     font-family: var(--bl-font);
-    background: var(--bl-paper);
+    background: linear-gradient(180deg, #eaf0f8 0, var(--bl-paper) 460px) no-repeat, var(--bl-paper);
     color: var(--bl-ink);
   }
 

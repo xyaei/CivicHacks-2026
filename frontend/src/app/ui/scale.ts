@@ -11,7 +11,7 @@ export const BAIL_STEPS = [
   { max: Infinity, label: "$25K and up" },
 ].map((s, i) => ({ ...s, color: RAMP[i] }));
 
-export const NO_DATA = "#e3e7ec";
+export const NO_DATA = "#ebe6df";
 
 export function bailColor(v: number | null | undefined): string {
   if (v === null || v === undefined) return NO_DATA;

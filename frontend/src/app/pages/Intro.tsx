@@ -142,7 +142,7 @@ export function Intro({ onDone }: { onDone: () => void }) {
     animate("[data-hold]", { opacity: 0 }, { duration: 0.5, delay: 0.85 });
     await Promise.all(
       layout.map((l, i) =>
-        animate(`[data-panel="${i}"]`, { ...l, borderColor: "#dfe1e2", backgroundColor: "#ffffff", boxShadow: "0 0 0 rgba(0,0,0,0)", backdropFilter: "blur(0px)" }, { duration: 1.2, ease: [0.65, 0, 0.35, 1], delay: i * 0.08 }),
+        animate(`[data-panel="${i}"]`, { ...l, borderColor: "#e6ded3", backgroundColor: "#ffffff", boxShadow: "0 0 0 rgba(0,0,0,0)", backdropFilter: "blur(0px)" }, { duration: 1.2, ease: [0.65, 0, 0.35, 1], delay: i * 0.08 }),
       ),
     );
     setPhase("leaving");
@@ -224,7 +224,7 @@ export function Intro({ onDone }: { onDone: () => void }) {
       <motion.div data-exposure initial={{ opacity: 0 }} className="pointer-events-none absolute inset-0" style={{ background: `radial-gradient(circle at ${door.x}px ${door.y}px, #ffffff 0%, #fff3d2 35%, rgba(255,236,190,.6) 70%, rgba(255,236,190,.35) 100%)` }} />
 
       {/* inside the hall: the room, the floating data panels, and the dashboard they become */}
-      <motion.div data-room initial={{ opacity: 0 }} className="pointer-events-none absolute inset-0 bg-[#f5f7fa]">
+      <motion.div data-room initial={{ opacity: 0 }} className="pointer-events-none absolute inset-0 bg-[#f7f2ec]">
         <motion.div data-room-scene className="absolute inset-0">
           <motion.div data-room-cam className="absolute inset-0" style={{ transformOrigin: "50% 48%" }}>
             <img src="/intro/hall.webp" alt="" draggable={false} className="absolute max-w-none select-none" style={{ left: hox, top: hoy, width: HALL.w * hs2, height: HALL.h * hs2 }} />
@@ -235,7 +235,8 @@ export function Intro({ onDone }: { onDone: () => void }) {
             <motion.div data-beam initial={{ opacity: 0 }} className="absolute" style={{ left: hox + (BEAM.x - 260) * hs2, top: hoy + (BEAM.y - 560) * hs2, width: 520 * hs2, height: 600 * hs2, transformOrigin: "50% 93%", mixBlendMode: "screen", background: "radial-gradient(ellipse 50% 8% at 50% 93%, rgba(230,240,255,.95), rgba(140,180,255,0) 100%), linear-gradient(to top, rgba(150,190,255,.55), rgba(150,190,255,0) 85%)", WebkitMaskImage: "linear-gradient(to right, transparent, #000 30%, #000 70%, transparent)", maskImage: "linear-gradient(to right, transparent, #000 30%, #000 70%, transparent)" }} />
           </motion.div>
         </motion.div>
-        <motion.div data-header initial={{ y: -90 }} className="absolute inset-x-0 top-0 flex h-16 items-center gap-3 bg-[#162e51] px-[3.6%] text-lg font-extrabold text-white">
+        <motion.div data-header initial={{ y: -90 }} className="absolute inset-x-0 top-0 flex h-16 items-center gap-2 bg-[linear-gradient(100deg,#3d5684,#2e3c5a_55%,#283550)] px-[3.6%] text-lg font-extrabold text-white">
+          <img src="/logo.webp" alt="" className="size-9" />
           BailLens
         </motion.div>
         <div className="absolute inset-0" style={{ perspective: 1200 }}>
@@ -260,13 +261,13 @@ export function Intro({ onDone }: { onDone: () => void }) {
                 {p.kind === "map" && <MaShape />}
                 {p.kind === "bars" && (
                   <div className="flex h-full items-end gap-[6%]">
-                    {[38, 62, 48, 84, 70, 55].map((h, j) => <span key={j} className="flex-1 rounded-sm bg-[#2378c3]" style={{ height: `${h}%` }} />)}
+                    {[38, 62, 48, 84, 70, 55].map((h, j) => <span key={j} className="flex-1 rounded-sm bg-[#5f83bd]" style={{ height: `${h}%` }} />)}
                   </div>
                 )}
                 {p.kind === "donut" && (
                   <svg viewBox="0 0 100 100" className="h-full w-full">
-                    <circle cx="50" cy="50" r="34" fill="none" stroke="#d9e8f6" strokeWidth="14" />
-                    <circle cx="50" cy="50" r="34" fill="none" stroke="#005ea2" strokeWidth="14" strokeDasharray="150 214" transform="rotate(-90 50 50)" />
+                    <circle cx="50" cy="50" r="34" fill="none" stroke="#e1e9f6" strokeWidth="14" />
+                    <circle cx="50" cy="50" r="34" fill="none" stroke="#4a6aa3" strokeWidth="14" strokeDasharray="150 214" transform="rotate(-90 50 50)" />
                   </svg>
                 )}
               </motion.div>
@@ -308,7 +309,7 @@ export function Intro({ onDone }: { onDone: () => void }) {
         initial={{ opacity: 0, y: 8 }}
         animate={{ opacity: 1, y: 0 }}
         transition={{ delay: 0.8, duration: 0.5 }}
-        className="pointer-events-none absolute bottom-8 left-1/2 -translate-x-1/2 rounded-full bg-[#162e51]/80 px-5 py-2.5 text-center text-sm font-semibold text-white backdrop-blur"
+        className="pointer-events-none absolute bottom-8 left-1/2 -translate-x-1/2 rounded-full bg-[#2e3c5a]/80 px-5 py-2.5 text-center text-sm font-semibold text-white backdrop-blur"
       >
         Look around, then click or press Enter to go inside
       </motion.p>
@@ -316,7 +317,7 @@ export function Intro({ onDone }: { onDone: () => void }) {
       <button
         type="button"
         onClick={(e) => { e.stopPropagation(); skip(); }}
-        className="absolute right-4 top-4 z-10 rounded-full bg-white/85 px-4 py-2 text-sm font-semibold text-[#162e51] shadow hover:bg-white"
+        className="absolute right-4 top-4 z-10 rounded-full bg-white/85 px-4 py-2 text-sm font-semibold text-[#2e3c5a] shadow hover:bg-white"
         style={{ cursor: "pointer" }}
       >
         Skip intro
@@ -419,7 +420,7 @@ function MaShape() {
   if (!shape) return null;
   return (
     <svg viewBox={shape.box} className="h-full w-full" preserveAspectRatio="xMidYMid meet">
-      <path d={shape.d} fill="#4f97d1" stroke="#ffffff" strokeWidth="1.5" />
+      <path d={shape.d} fill="#809fd0" stroke="#ffffff" strokeWidth="1.5" />
     </svg>
   );
 }

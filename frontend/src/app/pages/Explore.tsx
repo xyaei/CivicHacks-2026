@@ -136,7 +136,7 @@ export function Explore() {
                           <span className="shrink-0 tabular-nums font-semibold">{a.enoughData ? shortMoney(a.medianBail) : "—"}</span>
                         </div>
                         <div className="mt-1 flex items-center gap-2">
-                          <div className="h-1.5 flex-1 rounded-full bg-[#eef0f2]">
+                          <div className="h-1.5 flex-1 rounded-full bg-[#eee7dd]">
                             <div className="h-full rounded-full" style={{ width: `${((a.medianBail ?? 0) / maxMedian) * 100}%`, background: bailColor(a.enoughData ? a.medianBail : null) }} />
                           </div>
                           <span className="w-16 shrink-0 text-right text-xs tabular-nums text-[var(--bl-ink-2)]">{a.cases.toLocaleString()} cases</span>
@@ -152,10 +152,10 @@ export function Explore() {
             <motion.aside key="all" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: 0.2 }}>
               <Panel className="p-5" introTarget="1">
                 <h2 className="font-semibold text-[var(--bl-ink)]">States with data</h2>
-                <ul className="mt-3 divide-y divide-[#eef0f2]">
+                <ul className="mt-3 divide-y divide-[#eee7dd]">
                   {withData.map((s) => (
                     <li key={s.state}>
-                      <button type="button" onClick={() => setSelected(s.state)} className="flex w-full items-center gap-3 py-3 text-left hover:bg-[#f5f8fb]">
+                      <button type="button" onClick={() => setSelected(s.state)} className="flex w-full items-center gap-3 py-3 text-left hover:bg-[#f6f1ea]">
                         <span className="grid size-10 shrink-0 place-items-center rounded-md text-sm font-bold text-white" style={{ background: bailColor(s.median_bond) }}>
                           {s.state}
                         </span>

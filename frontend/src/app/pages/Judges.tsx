@@ -72,7 +72,7 @@ export function Judges({ state: routeState, judge }: { state?: string; judge?: s
                 <button
                   type="button"
                   onClick={() => go({ page: "judges", state, judge: n })}
-                  className={`w-full truncate rounded px-2 py-1.5 text-left text-sm ${n === judge ? "bg-[var(--bl-sky)] font-semibold text-[var(--bl-navy)]" : "hover:bg-[#f2f5f8]"}`}
+                  className={`w-full truncate rounded px-2 py-1.5 text-left text-sm ${n === judge ? "bg-[var(--bl-sky)] font-semibold text-[var(--bl-navy)]" : "hover:bg-[#f5f0e9]"}`}
                 >
                   {n}
                 </button>
@@ -157,7 +157,7 @@ export function JudgeProfile({ judge, state, framing = "public" }: { judge: stri
                 </button>
               ))}
             </div>
-            {brief && <p className="mt-3 rounded-md bg-[#f5f8fb] p-3 text-sm leading-relaxed">{brief.text ?? "Writing a summary…"}</p>}
+            {brief && <p className="mt-3 rounded-md bg-[#f6f1ea] p-3 text-sm leading-relaxed">{brief.text ?? "Writing a summary…"}</p>}
           </div>
         )}
       </Panel>
