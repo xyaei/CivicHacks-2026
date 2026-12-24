@@ -38,13 +38,15 @@ export function Intro({ onDone }: { onDone: () => void }) {
   useEffect(() => {
     let alive = true;
     import("../intro/world")
-      .then(({ IntroWorld }) => {
+      .then(async ({ IntroWorld }) => {
         if (!alive || !canvas.current) return;
         const w = new IntroWorld(canvas.current);
+        world.current = w;
         w.setSize(window.innerWidth, window.innerHeight);
         maReady.then(() => w.setHolograms({ map: drawMassachusetts }));
+        await w.ready;
+        if (!alive) return;
         w.start();
-        world.current = w;
         setPhase("idle");
       })
       .catch(() => alive && finish());
@@ -220,17 +222,17 @@ export function Intro({ onDone }: { onDone: () => void }) {
 
       <motion.p
         initial={{ opacity: 0, y: 8 }}
-        animate={{ opacity: idle ? 1 : 0, y: 0 }}
+        animate={{ opacity: idle || phase === "loading" ? 1 : 0, y: 0 }}
         transition={{ delay: idle ? 0.6 : 0, duration: 0.4 }}
         className="pointer-events-none absolute bottom-8 left-1/2 -translate-x-1/2 whitespace-nowrap text-center text-base font-semibold tracking-wide text-white [text-shadow:0_1px_2px_rgba(0,0,0,.55),0_0_18px_rgba(0,0,0,.35)]"
       >
-        {phase === "loading" ? "" : "Click anywhere to start"}
+        {phase === "loading" ? "Loading" : "Click anywhere to start"}
       </motion.p>
 
       <button
         type="button"
         onClick={(e) => { e.stopPropagation(); skip(); }}
-        className="absolute right-4 top-4 z-10 rounded-full bg-white/85 px-4 py-2 text-sm font-semibold text-[#2e3c5a] shadow hover:bg-white"
+        className="absolute right-3 top-3 z-10 rounded-full bg-white/70 px-2.5 py-1 text-[11px] font-medium text-[#2e3c5a] shadow-sm backdrop-blur-sm hover:bg-white"
         style={{ cursor: "pointer" }}
       >
         Skip intro

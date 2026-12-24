@@ -1,7 +1,9 @@
-// The intro as a real 3D scene: a courthouse with actual stairs, columns and doors, and a hall
-// inside with a button stand and holograms. The camera walks it in first person.
+// The intro as a real 3D scene. The courthouse, its hall, doors and records stand come from the
+// BailLens Blender model (public/intro3d/courthouse.glb); this file adds the sky and grounds, the
+// light from the doorway, the holograms, and walks the camera through it in first person.
 import * as THREE from "three";
-import { Reflector } from "three/examples/jsm/objects/Reflector.js";
+import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
+import { MeshoptDecoder } from "three/examples/jsm/libs/meshopt_decoder.module.js";
 import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
 
 const V = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z);
@@ -9,15 +11,16 @@ const smooth = (a: number, b: number, v: number) => { const t = Math.min(1, Math
 const bump = (u: number, c: number, w: number) => Math.exp(-(((u - c) / w) ** 2));
 const lerp = (a: number, b: number, t: number) => a + (b - a) * t;
 
-// Sizes in metres.
-const STEP_R = 0.18, STEP_T = 0.42, STEPS = 6; // six stairs, then a last riser onto the landing
-const LAND_Y = (STEPS + 1) * STEP_R; // 1.26
-const LAND_Z = 4.2; // the landing runs from the wall (z 0) to here
-const STAIR_FRONT = LAND_Z + STEPS * STEP_T; // foot of the stairs
-const DOOR_W = 3.36, DOOR_H = 3.25;
+// Measurements of the model, in metres. The front faces +z.
+const STAIR_FRONT = 13.65, STAIR_T = 0.58, STAIR_R = 0.2, STAIRS = 5;
+const LAND = 1.02; // top of the entrance landing
+const FLOOR = 1.06; // the hall floor
+const DOOR_Z = 8.81, DOOR_W = 3.56, DOOR_H = 3.23;
 const EYE = 1.62;
-const HALL_END = -26;
-export const BUTTON_POS = V(-1.42, LAND_Y + 1.1, -5.75);
+const STOP_Z = 11.25; // where you stop in front of the doors
+const PROJECTOR = V(0, FLOOR + 0.015, -1.4); // the projector under the holograms, mid-hall
+const KIOSK = V(2.65, FLOOR, 5.92); // the records stand, just inside the doors on the right
+const MODEL_URL = "/intro3d/courthouse.glb";
 
 export type Rect = { left: number; top: number; width: number; height: number };
 type Pose = { pos: THREE.Vector3; yaw: number; pitch: number; roll: number };
@@ -32,69 +35,6 @@ function canvasTex(w: number, h: number, draw: (g: CanvasRenderingContext2D) => 
   if (repeat) t.wrapS = t.wrapT = THREE.RepeatWrapping;
   t.anisotropy = 8;
   return t;
-}
-function speckle(g: CanvasRenderingContext2D, w: number, h: number, n: number, alpha: number) {
-  for (let i = 0; i < n; i++) {
-    const v = Math.random() > 0.5 ? 255 : 0;
-    g.fillStyle = `rgba(${v},${v},${v},${Math.random() * alpha})`;
-    g.fillRect(Math.random() * w, Math.random() * h, 1 + Math.random() * 2, 1 + Math.random() * 2);
-  }
-}
-// Cut stone: rows of blocks with soft mortar lines. One tile covers 3 m x 1.5 m.
-function blocksTex(base: string, line: string) {
-  return canvasTex(512, 256, (g) => {
-    g.fillStyle = base; g.fillRect(0, 0, 512, 256);
-    speckle(g, 512, 256, 9000, 0.05);
-    for (let r = 0; r < 4; r++) {
-      const y = r * 64;
-      g.fillStyle = `rgba(255,255,255,${0.02 + Math.random() * 0.04})`;
-      g.fillRect(0, y, 512, 64);
-      g.fillStyle = line; g.fillRect(0, y, 512, 2);
-      const off = r % 2 ? 128 : 0;
-      for (let x = off; x < 512 + 256; x += 256) g.fillRect(x % 512, y, 2, 64);
-    }
-  });
-}
-function limestoneTex(base: string) {
-  return canvasTex(256, 256, (g) => {
-    g.fillStyle = base; g.fillRect(0, 0, 256, 256);
-    speckle(g, 256, 256, 5000, 0.06);
-  });
-}
-function marbleTex(a: string, b: string) {
-  return canvasTex(512, 512, (g) => {
-    for (let i = 0; i < 2; i++) for (let j = 0; j < 2; j++) {
-      g.fillStyle = (i + j) % 2 ? a : b; g.fillRect(i * 256, j * 256, 256, 256);
-    }
-    g.strokeStyle = "rgba(120,120,135,.18)"; g.lineWidth = 1.2;
-    for (let k = 0; k < 18; k++) {
-      g.beginPath(); let x = Math.random() * 512, y = Math.random() * 512; g.moveTo(x, y);
-      for (let s = 0; s < 8; s++) { x += (Math.random() - 0.3) * 70; y += (Math.random() - 0.5) * 70; g.lineTo(x, y); }
-      g.stroke();
-    }
-    g.fillStyle = "rgba(60,60,70,.35)"; g.fillRect(0, 0, 512, 2); g.fillRect(0, 256, 512, 2); g.fillRect(0, 0, 2, 512); g.fillRect(256, 0, 2, 512);
-    speckle(g, 512, 512, 4000, 0.04);
-  });
-}
-function paversTex() {
-  return canvasTex(512, 512, (g) => {
-    g.fillStyle = "#cfc6ba"; g.fillRect(0, 0, 512, 512);
-    for (let y = 0; y < 512; y += 64) for (let x = 0; x < 512; x += 128) {
-      const o = (y / 64) % 2 ? 64 : 0, l = 200 + Math.random() * 20;
-      g.fillStyle = `rgb(${l},${l - 8},${l - 18})`; g.fillRect((x + o) % 512 + 2, y + 2, 124, 60);
-    }
-    speckle(g, 512, 512, 8000, 0.05);
-  });
-}
-function fluteBump() {
-  return canvasTex(512, 8, (g) => {
-    const flutes = 20, w = 512 / flutes;
-    for (let i = 0; i < flutes; i++) {
-      const grd = g.createLinearGradient(i * w, 0, (i + 1) * w, 0);
-      grd.addColorStop(0, "#fff"); grd.addColorStop(0.5, "#444"); grd.addColorStop(1, "#fff");
-      g.fillStyle = grd; g.fillRect(i * w, 0, w, 8);
-    }
-  });
 }
 function gradientTex(stops: [number, string][], vertical = true) {
   return canvasTex(vertical ? 4 : 256, vertical ? 256 : 4, (g) => {
@@ -144,29 +84,6 @@ function paint(size: number, fn: (u: number, v: number) => { c: RGB; h: number }
 }
 const mix = (a: RGB, b: RGB, t: number): RGB => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t];
 const shade = (c: RGB, k: number): RGB => [c[0] * k, c[1] * k, c[2] * k];
-// warm limestone: honey and cream mottling, fine pits
-function richStone(base: RGB, warm: RGB, seed: number) {
-  const n = makeNoise(256, seed), m = makeNoise(256, seed + 7);
-  return paint(256, (u, v) => {
-    const a = n(u, v), b = m(u * 2, v * 2), pit = Math.random() < 0.006 ? 0.88 : 1;
-    return { c: shade(mix(base, warm, Math.min(1, Math.max(0, (a - 0.45) * 0.9))), (0.96 + b * 0.06) * pit), h: a * 0.6 + b * 0.4 - (pit < 1 ? 0.3 : 0) };
-  });
-}
-// cut stone courses: each block its own tone, recessed mortar, weathering
-function richBlocks(base: RGB, warm: RGB, seed: number, rows = 2, cols = 2) {
-  const n = makeNoise(512, seed), tones = Array.from({ length: rows * cols * 2 }, (_, i) => 0.985 + ((Math.sin(i * 91.7 + seed) + 1) / 2) * 0.03);
-  return paint(512, (u, v) => {
-    const r = Math.floor(v * rows), fv = v * rows - r, off = r % 2 ? 0.5 / cols : 0;
-    const uu = (u + off) % 1, cidx = Math.floor(uu * cols), fu = uu * cols - cidx;
-    const edge = Math.min(fv, 1 - fv, fu / 2, (1 - fu) / 2);
-    const mortar = edge < 0.006 ? 1 : 0, bevel = edge < 0.02 ? (0.02 - edge) / 0.02 : 0;
-    const a = n(u, v), tone = tones[(r * cols + cidx) % tones.length];
-    let c = shade(mix(base, warm, Math.min(1, Math.max(0, (a - 0.45) * 0.6))), tone * (0.98 + a * 0.04));
-    if (mortar) c = shade(base, 0.9);
-    else c = shade(c, 1 - bevel * 0.03);
-    return { c, h: mortar ? 0.35 : 0.7 - bevel * 0.2 + a * 0.08 };
-  });
-}
 // herringbone sandstone pavers with a brick border band
 function richPavers(seed: number) {
   const n = makeNoise(512, seed);
@@ -190,22 +107,6 @@ function richGrass(seed: number) {
     return { c: shade(c, 0.85 + blade * 0.3), h: blade };
   });
 }
-function richSlate(seed: number) {
-  const n = makeNoise(256, seed);
-  return paint(256, (u, v) => {
-    const r = Math.floor(v * 8), off = r % 2 ? 0.5 : 0, fu = (u * 6 + off) % 1, fv = (v * 8) % 1;
-    const gap = fu < 0.04 || fv < 0.08, a = n(u, v), tone = 0.85 + ((Math.sin((Math.floor(u * 6 + off) + r * 7) * 7.7) + 1) / 2) * 0.2;
-    return { c: gap ? [38, 44, 56] : shade(mix([70, 82, 104], [96, 106, 126], a), tone * (1 - fv * 0.25)), h: gap ? 0 : 1 - fv * 0.6 };
-  });
-}
-function richCopper(seed: number) {
-  const n = makeNoise(256, seed);
-  return paint(256, (u, v) => {
-    const a = n(u, v), b = n(u * 3 + 0.3, v * 3);
-    const c = mix([86, 150, 132], [150, 104, 70], Math.max(0, (b - 0.62) * 3));
-    return { c: shade(c, 0.85 + a * 0.3), h: a };
-  });
-}
 function stdMat(t: { map: THREE.Texture; bump: THREE.Texture }, repeat: [number, number], opts: THREE.MeshStandardMaterialParameters = {}) {
   t.map.repeat.set(...repeat); t.bump.repeat.set(...repeat);
   return new THREE.MeshStandardMaterial({ map: t.map, bumpMap: t.bump, bumpScale: 1.2, roughness: 0.88, ...opts });
@@ -225,15 +126,59 @@ function box(w: number, h: number, d: number, mat: THREE.Material | THREE.Materi
   return m;
 }
 
+// Fine grain for the model's plain stone and marble. Close to white, so the model's own colour shows.
+function grain(seed: number, depth: number) {
+  const n = makeNoise(256, seed), m = makeNoise(256, seed + 5);
+  return paint(256, (u, v) => {
+    const a = n(u, v), b = m(u * 3, v * 3), pit = Math.random() < 0.004 ? 0.92 : 1;
+    const k = (1 - depth + depth * (0.55 + a * 0.35 + b * 0.1)) * pit;
+    return { c: [255 * k, 252 * k, 247 * k], h: a * 0.7 + b * 0.3 };
+  });
+}
+function veins(seed: number) {
+  const n = makeNoise(512, seed);
+  return paint(512, (u, v) => {
+    const a = n(u, v), vein = Math.abs(Math.sin((u * 3 + v * 1.4 + a * 2.6) * Math.PI));
+    const k = 0.93 + a * 0.06 - (vein < 0.05 ? (0.05 - vein) * 1.6 : 0);
+    return { c: [255 * k, 253 * k, 250 * k], h: a };
+  });
+}
+function slabs(seed: number) {
+  const n = makeNoise(512, seed);
+  return paint(512, (u, v) => {
+    const fu = (u * 4) % 1, fv = (v * 4) % 1, joint = Math.min(fu, 1 - fu, fv, 1 - fv) < 0.012;
+    const id = Math.floor(u * 4) * 7 + Math.floor(v * 4) * 13, a = n(u, v);
+    const k = joint ? 0.82 : (0.95 + ((Math.sin(id * 12.9898) + 1) / 2) * 0.05) * (0.97 + a * 0.05);
+    return { c: [255 * k, 252 * k, 246 * k], h: joint ? 0.2 : 0.7 + a * 0.3 };
+  });
+}
+// The model has no texture coordinates on most parts; lay textures out in metres, by face direction.
+function boxUV(mesh: THREE.Mesh, tile: number) {
+  const g = mesh.geometry as THREE.BufferGeometry;
+  const p = g.attributes.position, n = g.attributes.normal;
+  if (!p || !n) return;
+  const uv = new Float32Array(p.count * 2), v = new THREE.Vector3(), nn = new THREE.Vector3();
+  const nm = new THREE.Matrix3().getNormalMatrix(mesh.matrixWorld);
+  for (let i = 0; i < p.count; i++) {
+    v.fromBufferAttribute(p, i).applyMatrix4(mesh.matrixWorld);
+    nn.fromBufferAttribute(n, i).applyMatrix3(nm);
+    const ax = Math.abs(nn.x), ay = Math.abs(nn.y), az = Math.abs(nn.z);
+    const [a, b] = ax >= ay && ax >= az ? [v.z, v.y] : ay >= az ? [v.x, v.z] : [v.x, v.y];
+    uv[i * 2] = a / tile; uv[i * 2 + 1] = b / tile;
+  }
+  g.setAttribute("uv", new THREE.BufferAttribute(uv, 2));
+}
+
 export class IntroWorld {
   renderer: THREE.WebGLRenderer;
   scene = new THREE.Scene();
   camera: THREE.PerspectiveCamera;
+  /** Resolves once the courthouse model is in the scene. */
+  ready: Promise<void>;
   private overlay = new THREE.Scene();
   private overlayCam = new THREE.OrthographicCamera(0, 1, 1, 0, -1, 1);
   private lensRT: THREE.WebGLRenderTarget;
   private lensMesh: THREE.Mesh;
-  private loader = new THREE.TextureLoader();
   private tweens = new Set<{ start: number; dur: number; fn: (t: number) => void; done: () => void }>();
   private raf = 0;
   private t0 = performance.now();
@@ -241,92 +186,127 @@ export class IntroWorld {
   private vt = 0;
   private last = performance.now();
   private w = 1; private h = 1;
-  pose: Pose = { pos: V(0, EYE, 14.5), yaw: 0, pitch: 0.2, roll: 0 };
+  pose: Pose = { pos: V(0, EYE, 24), yaw: 0, pitch: 0.2, roll: 0 };
   look = { x: 0, y: 0, sx: 0, sy: 0, weight: 1 };
   lens = { on: true, x: 0, y: 0, r: 100, zoom: 1.9 };
-  private doorL!: THREE.Group;
-  private doorR!: THREE.Group;
+  private doorL = new THREE.Object3D();
+  private doorR = new THREE.Object3D();
   private seam!: THREE.Mesh;
   private spill: THREE.Mesh[] = [];
   private motes!: THREE.Points;
-  private hallGlow!: THREE.Mesh;
   private doorLight!: THREE.SpotLight;
-  private button!: THREE.Mesh;
-  private buttonRing!: THREE.Mesh;
+  private buttonMats: THREE.MeshStandardMaterial[] = [];
+  private buttonBase: number[] = [];
+  private button = new THREE.Object3D();
   private rings: THREE.Mesh[] = [];
   private beam!: THREE.Mesh;
   holo: THREE.Mesh[] = [];
   private holoGlow: THREE.Mesh[] = [];
-  private holoBase = 0.38;
+  private holoBase = 0.6;
 
   constructor(canvas: HTMLCanvasElement) {
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: "high-performance" });
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.6));
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.05;
+    this.renderer.toneMappingExposure = 1.0;
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
-    this.camera = new THREE.PerspectiveCamera(58, 1, 0.05, 200);
+    this.camera = new THREE.PerspectiveCamera(58, 1, 0.05, 220);
     this.camera.rotation.order = "YXZ";
     this.lensRT = new THREE.WebGLRenderTarget(256, 256, { samples: 4 });
     this.lensRT.texture.colorSpace = THREE.SRGBColorSpace;
     this.lensMesh = new THREE.Mesh(new THREE.CircleGeometry(1, 64), new THREE.MeshBasicMaterial({ map: this.lensRT.texture, toneMapped: false }));
     this.overlay.add(this.lensMesh);
-    this.buildOutside();
-    this.buildInside();
-    this.aim(V(0, 5.0, 0), 0);
+    this.buildGrounds();
+    this.buildDoorway();
+    this.buildHall();
+    this.aim(V(0, 5.6, DOOR_Z), 0);
+    this.ready = this.loadModel();
   }
 
-  // ---------- the outside ----------
-  private tex(url: string) {
-    const t = this.loader.load(url);
-    t.colorSpace = THREE.SRGBColorSpace;
-    t.anisotropy = 8;
-    return t;
+  // ---------- the courthouse model ----------
+  private async loadModel() {
+    const loader = new GLTFLoader();
+    loader.setMeshoptDecoder(MeshoptDecoder);
+    const gltf = await loader.loadAsync(MODEL_URL);
+    const root = gltf.scene;
+    root.updateMatrixWorld(true);
+    const stone = grain(3, 0.16), stone2 = grain(8, 0.1), marble = veins(5), paving = slabs(12);
+    for (const t of [stone, stone2, marble, paving]) { t.map.repeat.set(1, 1); t.bump.repeat.set(1, 1); }
+    const done = new Set<THREE.Material>();
+    root.traverse((o) => {
+      const m = o as THREE.Mesh;
+      if (!m.isMesh) return;
+      const mat = m.material as THREE.MeshStandardMaterial;
+      m.castShadow = !mat.transparent;
+      m.receiveShadow = true;
+      const name = mat.name || "";
+      const pick = /^Limestone \| (warm|carved)/.test(name) ? { t: stone, tile: 2.2, b: 0.5 }
+        : /^Limestone/.test(name) ? { t: stone2, tile: 2.2, b: 0.4 }
+        : /marble/i.test(name) ? { t: marble, tile: 3.2, b: 0.15 }
+        : /^Plaza/.test(name) ? { t: paving, tile: 6, b: 0.8 }
+        : null;
+      if (pick) {
+        boxUV(m, pick.tile);
+        if (!done.has(mat)) {
+          mat.map = pick.t.map; mat.bumpMap = pick.t.bump; mat.bumpScale = pick.b;
+          mat.needsUpdate = true;
+          done.add(mat);
+        }
+      }
+      if (/marble/i.test(name)) mat.envMapIntensity = 1.6;
+      if (/^Touch button/.test(o.name)) {
+        const own = mat.clone();
+        m.material = own;
+        this.buttonMats.push(own);
+        this.buttonBase.push(own.emissiveIntensity);
+      }
+    });
+    const find = (n: string) => root.getObjectByName(n);
+    this.doorL = find("Door_L_Hinge") ?? this.doorL;
+    this.doorR = find("Door_R_Hinge") ?? this.doorR;
+    this.button = find("Touch button glowing concentric disc") ?? this.button;
+    this.scene.add(root);
+    // compile shaders now, so the walk does not stutter the first time something comes into view
+    this.renderer.compile(this.scene, this.camera);
   }
-  private buildOutside() {
+
+  // ---------- sky and grounds ----------
+  private buildGrounds() {
     const s = this.scene;
     // late afternoon: deep blue overhead fading to a peach horizon, low warm sun, long shadows
     s.background = gradientTex([[0, "#2c5aa6"], [0.42, "#6f9ad6"], [0.72, "#c9d7ea"], [0.88, "#f2cfa8"], [1, "#f5dcc0"]]);
-    s.fog = new THREE.Fog(0xf0d9c0, 40, 110);
+    s.fog = new THREE.Fog(0xf0d9c0, 45, 130);
     const pmrem = new THREE.PMREMGenerator(this.renderer);
     s.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
-    s.environmentIntensity = 0.35;
+    s.environmentIntensity = 0.4;
 
-    const hemi = new THREE.HemisphereLight(0xbcd2ff, 0xc9a27a, 1.05);
-    s.add(hemi);
-    const sun = new THREE.DirectionalLight(0xffd5a3, 3.4);
-    sun.position.set(-15, 12, 13);
+    s.add(new THREE.HemisphereLight(0xbcd2ff, 0xc9a27a, 0.9));
+    const sun = new THREE.DirectionalLight(0xffd5a3, 3.2);
+    sun.position.set(-22, 20, 26);
+    sun.target.position.set(0, 0, 4);
     sun.castShadow = true;
     sun.shadow.mapSize.set(2048, 2048);
-    Object.assign(sun.shadow.camera, { left: -16, right: 16, top: 14, bottom: -6, near: 1, far: 60 });
-    sun.shadow.bias = -0.0004;
-    s.add(sun);
+    Object.assign(sun.shadow.camera, { left: -24, right: 24, top: 22, bottom: -18, near: 5, far: 90 });
+    sun.shadow.bias = -0.0005;
+    sun.shadow.normalBias = 0.02;
+    s.add(sun, sun.target);
 
-    const stone = stdMat(richStone([236, 226, 210], [222, 196, 158], 3), [1, 1]);
-    const stoneWarm = stdMat(richStone([226, 210, 188], [204, 172, 132], 5), [1, 1]);
-    const wallT = richBlocks([238, 232, 220], [226, 214, 194], 11);
-    const wallTex = wallT.map;
-    const wallMat = new THREE.MeshStandardMaterial({ map: wallT.map, bumpMap: wallT.bump, bumpScale: 0.8, roughness: 0.85 });
-    // one tile is 3.6 m by 1.4 m: two courses of 0.7 m, blocks 1.8 m long
-    wallTex.repeat.set(1 / 3.6, 1 / 1.4);
-    wallT.bump.repeat.set(1 / 3.6, 1 / 1.4);
-
-    // plaza
-    // a paved walk to the stairs, lawns on both sides, trees and lamp posts
-    const ground = new THREE.Mesh(new THREE.PlaneGeometry(18, 40), stdMat(richPavers(21), [4.5, 10], { roughness: 0.92 }));
-    ground.rotation.x = -Math.PI / 2; ground.position.set(0, 0.001, 20); ground.receiveShadow = true;
-    s.add(ground);
-    const lawn = new THREE.Mesh(new THREE.PlaneGeometry(120, 90), stdMat(richGrass(4), [40, 30], { roughness: 1 }));
-    lawn.rotation.x = -Math.PI / 2; lawn.position.set(0, -0.005, 25); lawn.receiveShadow = true;
+    // a paved walk up to the plaza, lawns on both sides, trees and lamp posts
+    const walk = new THREE.Mesh(new THREE.PlaneGeometry(9, 26), stdMat(richPavers(21), [2.25, 6.5], { roughness: 0.92 }));
+    walk.rotation.x = -Math.PI / 2; walk.position.set(0, -0.035, 29); walk.receiveShadow = true;
+    s.add(walk);
+    const lawn = new THREE.Mesh(new THREE.PlaneGeometry(160, 130), stdMat(richGrass(4), [55, 45], { roughness: 1 }));
+    lawn.rotation.x = -Math.PI / 2; lawn.position.set(0, -0.06, 10); lawn.receiveShadow = true;
     s.add(lawn);
-    const curbMat = stdMat(richStone([210, 200, 186], [190, 176, 156], 8), [1, 1]);
-    for (const sx of [-1, 1]) { const curb = box(0.3, 0.12, 40, curbMat); curb.position.set(sx * 9.1, 0.06, 20); s.add(curb); }
+    const curbMat = new THREE.MeshStandardMaterial({ color: 0xd8cfc2, roughness: 0.9 });
+    for (const sx of [-1, 1]) { const curb = box(0.3, 0.12, 26, curbMat); curb.position.set(sx * 4.65, 0.0, 29); s.add(curb); }
     const bark = new THREE.MeshStandardMaterial({ color: 0x5b4332, roughness: 1 });
     const leafT = richGrass(9);
     const leafMats = [0x55803a, 0x6a9440, 0x7a9a3c].map((c) => new THREE.MeshStandardMaterial({ color: c, map: leafT.map, bumpMap: leafT.bump, bumpScale: 3, roughness: 1 }));
-    for (const [x, z, k] of [[-12.5, 9, 1], [12.5, 9.5, 1.1], [-14, 16, 1.25], [14.5, 17, 1.15], [-11, 24, 1], [11.5, 25, 1.2]] as const) {
+    const trees: [number, number, number][] = [[-19, 2, 1.25], [19.5, 3, 1.3], [-20, 12, 1.2], [20, 13, 1.15], [-9.5, 21, 1], [10, 22, 1.1], [-10.5, 30, 1.15], [11, 31, 1]];
+    for (const [x, z, k] of trees) {
       const g = new THREE.Group();
       const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.18 * k, 0.28 * k, 3 * k, 10), bark); trunk.position.y = 1.5 * k; trunk.castShadow = true; g.add(trunk);
       for (let i = 0; i < 6; i++) {
@@ -334,199 +314,42 @@ export class IntroWorld {
         blob.position.set((Math.random() - 0.5) * 2 * k, (3.4 + Math.random() * 1.4) * k, (Math.random() - 0.5) * 2 * k);
         blob.castShadow = true; g.add(blob);
       }
-      g.position.set(x, 0, z); s.add(g);
+      g.position.set(x, -0.05, z); s.add(g);
     }
     const iron = new THREE.MeshStandardMaterial({ color: 0x1d1f24, metalness: 0.7, roughness: 0.4 });
-    for (const [x, z] of [[-8.2, 9.2], [8.2, 9.2], [-8.2, 15.5], [8.2, 15.5]] as const) {
+    const glow = new THREE.MeshStandardMaterial({ color: 0xffe0b0, emissive: 0xffb15e, emissiveIntensity: 1.6 });
+    for (const [x, z] of [[-5.3, 18.5], [5.3, 18.5], [-5.3, 26], [5.3, 26], [-5.3, 33.5], [5.3, 33.5]] as const) {
       const g = new THREE.Group();
       const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.09, 3.6, 10), iron); pole.position.y = 1.8; pole.castShadow = true; g.add(pole);
-      const head = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.14, 0.45, 6), new THREE.MeshStandardMaterial({ color: 0xffe0b0, emissive: 0xffb15e, emissiveIntensity: 1.6 })); head.position.y = 3.8; g.add(head);
+      const head = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.14, 0.45, 6), glow); head.position.y = 3.8; g.add(head);
       const cap = new THREE.Mesh(new THREE.ConeGeometry(0.28, 0.25, 6), iron); cap.position.y = 4.15; g.add(cap);
-      g.position.set(x, 0, z); s.add(g);
+      g.position.set(x, -0.04, z); s.add(g);
     }
+    // the entrance lanterns on the facade give off a little warm light
+    for (const sx of [-1, 1]) { const p = new THREE.PointLight(0xffc888, 3, 5, 2); p.position.set(sx * 2.3, 3.7, 9.9); s.add(p); }
+  }
 
-    // stairs: each block is one stair; the landing is the top
-    for (let i = 0; i < STEPS; i++) {
-      const top = (i + 1) * STEP_R, front = LAND_Z + (STEPS - i) * STEP_T;
-      const b = box(12.8 - i * 0.0, top, front - LAND_Z + 0.01, stone, 1.2);
-      b.position.set(0, top / 2, (front + LAND_Z) / 2);
-      s.add(b);
-      // a darker nosing line on each stair edge
-      const edge = new THREE.Mesh(new THREE.BoxGeometry(12.8, 0.02, 0.02), new THREE.MeshStandardMaterial({ color: 0xc8bba9 }));
-      edge.position.set(0, top - 0.01, front);
-      s.add(edge);
-    }
-    const landing = box(14, LAND_Y, LAND_Z + 0.5, stone, 1.2);
-    landing.position.set(0, LAND_Y / 2, (LAND_Z - 0.5) / 2);
-    s.add(landing);
-    // planters on both sides of the stairs, with bushes
-    for (const side of [-1, 1]) {
-      const p = box(3.2, LAND_Y + 0.35, STAIR_FRONT + 0.2, stoneWarm, 1.2);
-      p.position.set(side * 8.0, (LAND_Y + 0.35) / 2, (STAIR_FRONT + 0.2) / 2 - 0.1);
-      s.add(p);
-      const leaf = new THREE.MeshStandardMaterial({ color: 0x64843e, roughness: 1 });
-      for (let k = 0; k < 9; k++) {
-        const bush = new THREE.Mesh(new THREE.IcosahedronGeometry(0.55 + Math.random() * 0.35, 3), leaf);
-        bush.position.set(side * (6.9 + Math.random() * 2.2), LAND_Y + 0.6 + Math.random() * 0.3, 0.6 + k * 0.52);
-        bush.castShadow = true;
-        s.add(bush);
-      }
-      // brass handrail up the stairs
-      const brass = new THREE.MeshStandardMaterial({ color: 0xc9a25a, metalness: 0.9, roughness: 0.3 });
-      const x = side * 5.6;
-      const pts = [V(x, 0.95, STAIR_FRONT + 0.1), V(x, LAND_Y + 0.95, LAND_Z), V(x, LAND_Y + 0.95, 0.9)];
-      const rail = new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts, false, "catmullrom", 0.05), 40, 0.035, 10), brass);
-      rail.castShadow = true; s.add(rail);
-      for (let k = 0; k <= 3; k++) {
-        const z = lerp(STAIR_FRONT, LAND_Z, k / 3), y = lerp(0, LAND_Y, k / 3);
-        const post = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, 0.95, 10), brass);
-        post.position.set(x, y + 0.47 + (k < 3 ? STEP_R * 0.5 : 0), z - 0.1); s.add(post);
-      }
-    }
-
-    // the wall, with a hole for the doors and depth for the doorway
-    const wall = new THREE.Shape();
-    wall.moveTo(-16, LAND_Y); wall.lineTo(16, LAND_Y); wall.lineTo(16, 8.1); wall.lineTo(5.9, 8.1); wall.lineTo(5.9, 8.6);
-    wall.lineTo(-5.9, 8.6); wall.lineTo(-5.9, 8.1); wall.lineTo(-16, 8.1); wall.closePath();
-    const hole = new THREE.Path();
-    hole.moveTo(-DOOR_W / 2, LAND_Y); hole.lineTo(-DOOR_W / 2, LAND_Y + DOOR_H); hole.lineTo(DOOR_W / 2, LAND_Y + DOOR_H); hole.lineTo(DOOR_W / 2, LAND_Y); hole.closePath();
-    wall.holes.push(hole);
-    const wallGeo = new THREE.ExtrudeGeometry(wall, { depth: 0.6, bevelEnabled: false });
-    const wallMesh = new THREE.Mesh(wallGeo, wallMat);
-    wallMesh.position.z = -0.6; wallMesh.receiveShadow = wallMesh.castShadow = true;
-    s.add(wallMesh);
-    // plinth under the wings and a cornice along the top
-    const plinth = box(32, LAND_Y, 0.9, stoneWarm, 1.2); plinth.position.set(0, LAND_Y / 2, -0.15); s.add(plinth);
-    const cornice = box(32.4, 0.35, 0.6, stone, 1.2); cornice.position.set(0, 8.25, 0.05); s.add(cornice);
-    const band = box(32.2, 0.18, 0.25, stone, 1.2); band.position.set(0, 6.9, 0.05); s.add(band);
-    // the central block behind the pediment rises above the wings and holds the hall
-    const attic = box(19, 12.6 - 8.1, 26.5, wallMat, 1.5);
-    attic.position.set(0, 8.1 + (12.6 - 8.1) / 2, -0.6 - 26.5 / 2); attic.castShadow = false;
-    s.add(attic);
-    const atticCornice = box(19.4, 0.35, 0.5, stone, 1.2); atticCornice.position.set(0, 12.6, -0.45); s.add(atticCornice);
-    // slate roofs slope back from the wing cornices
-    const slate = stdMat(richSlate(17), [3, 1.5], { roughness: 0.7 });
-    for (const sx of [-1, 1]) {
-      const tri = new THREE.Shape([new THREE.Vector2(0, 0), new THREE.Vector2(5, 0), new THREE.Vector2(5, 2.2)]);
-      const roof = new THREE.Mesh(new THREE.ExtrudeGeometry(tri, { depth: 6.6, bevelEnabled: false }), slate);
-      roof.rotation.y = Math.PI / 2; roof.position.set(sx > 0 ? 9.5 : -16.1, 8.42, 0.3);
-      roof.castShadow = true; s.add(roof);
-    }
-    // the dome, seen from outside: weathered copper with a small lantern and gold finial
-    const copper = stdMat(richCopper(19), [4, 2], { roughness: 0.55, metalness: 0.35 });
-    const outerDome = new THREE.Mesh(new THREE.SphereGeometry(5.75, 48, 24, 0, Math.PI * 2, 0, Math.PI / 2), copper);
-    outerDome.position.set(0, LAND_Y + 11, -17); outerDome.castShadow = true; s.add(outerDome);
-    const drum = box(12.4, 0.6, 12.4, stone, 1.2); drum.position.set(0, LAND_Y + 11.05, -17); s.add(drum);
-    const lantern = new THREE.Mesh(new THREE.CylinderGeometry(0.9, 1.0, 1.4, 12), stone); lantern.position.set(0, LAND_Y + 17.3, -17); s.add(lantern);
-    const lanternCap = new THREE.Mesh(new THREE.ConeGeometry(1.15, 1.0, 12), copper); lanternCap.position.set(0, LAND_Y + 18.5, -17); s.add(lanternCap);
-    const finial = new THREE.Mesh(new THREE.SphereGeometry(0.22, 16, 12), new THREE.MeshStandardMaterial({ color: 0xd4a94e, metalness: 1, roughness: 0.25 }));
-    finial.position.set(0, LAND_Y + 19.15, -17); s.add(finial);
-    // soft contact shadows where stone meets stone
-    const ao = radialTex("rgba(40,28,18,.55)", "rgba(40,28,18,0)");
-    const aoMat = new THREE.MeshBasicMaterial({ map: ao, transparent: true, depthWrite: false });
-    for (const x of [-4.9, -2.57, 2.57, 4.9]) { const c = new THREE.Mesh(new THREE.PlaneGeometry(2.4, 2.4), aoMat); c.rotation.x = -Math.PI / 2; c.position.set(x, LAND_Y + 0.004, 1.35); s.add(c); }
-    const wallAo = new THREE.Mesh(new THREE.PlaneGeometry(14, 1.2), new THREE.MeshBasicMaterial({ map: gradientTex([[0, "rgba(40,28,18,.35)"], [1, "rgba(40,28,18,0)"]]), transparent: true, depthWrite: false }));
-    wallAo.rotation.x = -Math.PI / 2; wallAo.position.set(0, LAND_Y + 0.003, 0.6); s.add(wallAo);
-
-    // pictures from the painting on the flat parts
-    const plane = (url: string, w: number, h: number, x: number, y: number, z: number, transparent = false) => {
-      const m = new THREE.Mesh(new THREE.PlaneGeometry(w, h), new THREE.MeshStandardMaterial({ map: this.tex(url), roughness: 0.85, transparent, alphaTest: transparent ? 0.3 : 0 }));
-      m.position.set(x, y, z); m.receiveShadow = true;
-      s.add(m);
-      return m;
-    };
-    for (const [url, x] of [["/intro3d/window-l.webp", -7.0], ["/intro3d/window-r.webp", 7.0]] as const) {
-      const w = plane(url, 2.16, 4.15, x, 4.15, 0.02);
-      const m = w.material as THREE.MeshStandardMaterial;
-      m.emissive = new THREE.Color(0xffb46a); m.emissiveMap = m.map; m.emissiveIntensity = 0.35;
-    }
-    plane("/intro3d/arch.webp", 4.1, 2.08, 0, LAND_Y + DOOR_H + 1.02, 0.02);
-    // door frame trim
-    const trim = new THREE.MeshStandardMaterial({ color: 0x2c2522, roughness: 0.6 });
-    for (const sx of [-1, 1]) { const t = box(0.14, DOOR_H, 0.66, trim); t.position.set(sx * (DOOR_W / 2 + 0.07), LAND_Y + DOOR_H / 2, -0.28); s.add(t); }
-
-    // columns
-    const flutes = fluteBump();
-    const colT = richStone([240, 232, 218], [226, 204, 168], 13);
-    colT.map.repeat.set(1, 3);
-    const colMat = new THREE.MeshStandardMaterial({ map: colT.map, bumpMap: flutes, bumpScale: 2.4, roughness: 0.72 });
-    for (const x of [-4.9, -2.57, 2.57, 4.9]) {
-      const g = new THREE.Group();
-      const base = box(1.3, 0.45, 1.3, stone); base.position.y = 0.225; g.add(base);
-      const torus = new THREE.Mesh(new THREE.CylinderGeometry(0.6, 0.62, 0.22, 40), stone); torus.position.y = 0.56; torus.castShadow = true; g.add(torus);
-      const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.43, 0.48, 5.0, 48, 1), colMat); shaft.position.y = 3.17; shaft.castShadow = shaft.receiveShadow = true; g.add(shaft);
-      const ech = new THREE.Mesh(new THREE.CylinderGeometry(0.62, 0.44, 0.3, 40), stone); ech.position.y = 5.82; ech.castShadow = true; g.add(ech);
-      const abac = box(1.35, 0.25, 1.35, stone); abac.position.y = 6.1; g.add(abac);
-      g.position.set(x, LAND_Y, 1.35);
-      s.add(g);
-    }
-    // entablature with the lettering, and the pediment above it
-    const ent = new THREE.MeshStandardMaterial({ map: this.tex("/intro3d/entablature.webp"), roughness: 0.85 });
-    const entBox = box(11.4, 1.5, 2.1, [stone, stone, stone, stone, ent, stone], 1.2);
-    // put the picture on the front face without tiling
-    const uv = entBox.geometry.attributes.uv as THREE.BufferAttribute;
-    for (let k = 16; k < 20; k++) uv.setXY(k, uv.getX(k) / (11.4 / 1.2), uv.getY(k) / (1.5 / 1.2));
-    entBox.position.set(0, LAND_Y + 6.22 + 0.75, 0.95);
-    s.add(entBox);
-    const pedShape = new THREE.Shape([new THREE.Vector2(-5.85, 0), new THREE.Vector2(5.85, 0), new THREE.Vector2(0, 1.8)]);
-    const ped = new THREE.Mesh(new THREE.ExtrudeGeometry(pedShape, { depth: 2.0, bevelEnabled: false }), stone);
-    ped.position.set(0, LAND_Y + 7.72, -0.1); ped.castShadow = true;
-    s.add(ped);
-    plane("/intro3d/pediment.webp", 11.7, 1.8, 0, LAND_Y + 7.72 + 0.9, 1.91, true);
-
-    // wall lamps that glow
-    for (const x of [-3.7, 3.7]) {
-      const g = new THREE.Group();
-      const metal = new THREE.MeshStandardMaterial({ color: 0x2a2420, metalness: 0.6, roughness: 0.4 });
-      const glass = new THREE.MeshStandardMaterial({ color: 0xffd9a0, emissive: 0xffb860, emissiveIntensity: 2.2 });
-      const arm = box(0.08, 0.08, 0.35, metal); arm.position.set(0, -0.35, 0.18); g.add(arm);
-      const cage = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.15, 0.55, 6), glass); cage.position.set(0, 0, 0.38); g.add(cage);
-      const cap = new THREE.Mesh(new THREE.ConeGeometry(0.26, 0.22, 6), metal); cap.position.set(0, 0.38, 0.38); g.add(cap);
-      const light = new THREE.PointLight(0xffc27a, 4, 6, 2); light.position.set(0, 0, 0.6); g.add(light);
-      g.position.set(x, LAND_Y + 2.85, 0.02);
-      s.add(g);
-    }
-
-    // clouds far behind
-    const cloud = this.tex("/intro3d/clouds.webp");
-    for (const [x, y, sc] of [[-22, 16, 1.4], [18, 15, 1.1], [3, 21, 1.6], [-8, 19, 0.9]] as const) {
-      const c = new THREE.Mesh(new THREE.PlaneGeometry(14 * sc, 8.4 * sc), new THREE.MeshBasicMaterial({ map: cloud, transparent: true, opacity: 0.85, depthWrite: false, fog: false }));
-      c.position.set(x, y, -45); s.add(c);
-    }
-
-    // the doors: painted fronts, inside faces, real thickness; they swing inward
-    const mkDoor = (side: "left" | "right") => {
-      const g = new THREE.Group();
-      const front = new THREE.MeshStandardMaterial({ map: this.tex(`/intro/door-${side}.webp`), roughness: 0.55 });
-      const back = new THREE.MeshStandardMaterial({ map: this.tex(`/intro/door-${side}-back.webp`), roughness: 0.6 });
-      const edge = new THREE.MeshStandardMaterial({ color: 0x3a2a22, roughness: 0.7 });
-      const leaf = new THREE.Mesh(new THREE.BoxGeometry(DOOR_W / 2, DOOR_H, 0.12), [edge, edge, edge, edge, front, back]);
-      leaf.castShadow = true;
-      leaf.position.set(side === "left" ? DOOR_W / 4 : -DOOR_W / 4, DOOR_H / 2, 0);
-      g.add(leaf);
-      g.position.set(side === "left" ? -DOOR_W / 2 : DOOR_W / 2, LAND_Y, -0.08);
-      s.add(g);
-      return g;
-    };
-    this.doorL = mkDoor("left");
-    this.doorR = mkDoor("right");
+  // ---------- light from the doorway ----------
+  private buildDoorway() {
+    const s = this.scene;
+    const g = new THREE.Group();
+    g.position.set(0, LAND, DOOR_Z);
+    s.add(g);
     // a bright sheet just behind the doors: the crack of light, then the doorway itself
     this.seam = new THREE.Mesh(new THREE.PlaneGeometry(DOOR_W, DOOR_H), new THREE.MeshBasicMaterial({ color: 0xfff6e0, transparent: true, opacity: 0, toneMapped: false }));
-    this.seam.position.set(0, LAND_Y + DOOR_H / 2, -0.2);
-    s.add(this.seam);
-
+    this.seam.position.set(0, DOOR_H / 2 + 0.04, -0.35);
+    g.add(this.seam);
     // light spilling out of the doorway and down the stairs
     const spillMat = (o: number) => new THREE.ShaderMaterial({
       transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide,
       uniforms: { strength: { value: 0 }, color: { value: new THREE.Color(0xffe7b8) }, base: { value: o } },
       vertexShader: "varying vec3 vP; void main(){ vP = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }",
-      fragmentShader: "uniform float strength; uniform vec3 color; uniform float base; varying vec3 vP; void main(){ float d = clamp(vP.z / 8.8, 0.0, 1.0); float a = strength * base * (1.0 - d) * (1.0 - d); gl_FragColor = vec4(color * a, a); }",
+      fragmentShader: "uniform float strength; uniform vec3 color; uniform float base; varying vec3 vP; void main(){ float d = clamp(vP.z / 7.0, 0.0, 1.0); float a = strength * base * (1.0 - d) * (1.0 - d); gl_FragColor = vec4(color * a, a); }",
     });
     const beam = new THREE.BufferGeometry();
     const hw = DOOR_W / 2 - 0.05;
-    // a frustum from the doorway rectangle out to a wider, lower rectangle on the stairs
-    const near = [V(-hw, LAND_Y, 0), V(hw, LAND_Y, 0), V(hw, LAND_Y + DOOR_H, 0), V(-hw, LAND_Y + DOOR_H, 0)];
-    const far = [V(-3.6, 0, 8.8), V(3.6, 0, 8.8), V(3.0, 0.5, 8.8), V(-3.0, 0.5, 8.8)];
+    const near = [V(-hw, 0, 0), V(hw, 0, 0), V(hw, DOOR_H, 0), V(-hw, DOOR_H, 0)];
+    const far = [V(-3.8, -LAND, 7), V(3.8, -LAND, 7), V(3.2, -LAND + 0.5, 7), V(-3.2, -LAND + 0.5, 7)];
     const verts: number[] = [];
     const quad = (a: THREE.Vector3, b: THREE.Vector3, c: THREE.Vector3, d: THREE.Vector3) => verts.push(...a.toArray(), ...b.toArray(), ...c.toArray(), ...a.toArray(), ...c.toArray(), ...d.toArray());
     for (let i = 0; i < 4; i++) quad(near[i], near[(i + 1) % 4], far[(i + 1) % 4], far[i]);
@@ -534,128 +357,49 @@ export class IntroWorld {
     for (const strength of [0.55, 0.35]) {
       const m = new THREE.Mesh(beam, spillMat(strength));
       if (strength < 0.5) m.scale.set(0.8, 0.92, 1);
-      s.add(m);
+      g.add(m);
       this.spill.push(m);
     }
-    const pool = new THREE.Mesh(new THREE.PlaneGeometry(7, 6), new THREE.MeshBasicMaterial({ map: radialTex("rgba(255,236,190,.9)", "rgba(255,236,190,0)"), transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false }));
-    pool.rotation.x = -Math.PI / 2; pool.position.set(0, LAND_Y + 0.01, 2.4);
-    s.add(pool); this.spill.push(pool);
-    this.doorLight = new THREE.SpotLight(0xffe2b0, 0, 22, 0.75, 0.6, 1.2);
-    this.doorLight.position.set(0, LAND_Y + 2.6, -1.5);
-    this.doorLight.target.position.set(0, 0, 6);
-    s.add(this.doorLight, this.doorLight.target);
+    const pool = new THREE.Mesh(new THREE.PlaneGeometry(6, 4), new THREE.MeshBasicMaterial({ map: radialTex("rgba(255,236,190,.9)", "rgba(255,236,190,0)"), transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false }));
+    pool.rotation.x = -Math.PI / 2; pool.position.set(0, 0.012, 1.4);
+    g.add(pool); this.spill.push(pool);
+    this.doorLight = new THREE.SpotLight(0xffe2b0, 0, 20, 0.75, 0.6, 1.2);
+    this.doorLight.position.set(0, 2.6, -1.5);
+    this.doorLight.target.position.set(0, -1, 6);
+    g.add(this.doorLight, this.doorLight.target);
     // dust in the light
     const n = 220, pos = new Float32Array(n * 3);
-    for (let i = 0; i < n; i++) { pos[i * 3] = (Math.random() - 0.5) * 4; pos[i * 3 + 1] = LAND_Y + Math.random() * 3.5; pos[i * 3 + 2] = Math.random() * 5; }
+    for (let i = 0; i < n; i++) { pos[i * 3] = (Math.random() - 0.5) * 4; pos[i * 3 + 1] = Math.random() * 3.5; pos[i * 3 + 2] = Math.random() * 3.5; }
     const pg = new THREE.BufferGeometry(); pg.setAttribute("position", new THREE.BufferAttribute(pos, 3));
     this.motes = new THREE.Points(pg, new THREE.PointsMaterial({ color: 0xfff3d0, size: 0.035, transparent: true, opacity: 0, depthWrite: false, blending: THREE.AdditiveBlending }));
-    s.add(this.motes);
+    g.add(this.motes);
   }
 
-  // ---------- the hall ----------
-  private buildInside() {
+  // ---------- lights and projector in the hall ----------
+  private buildHall() {
     const s = this.scene;
-    const y0 = LAND_Y, len = -HALL_END, H = 11;
-    const wallMat = new THREE.MeshStandardMaterial({ map: blocksTex("#cfccd3", "rgba(100,100,125,.35)"), roughness: 0.85 });
-    (wallMat.map as THREE.Texture).repeat.set(1 / 3, 1 / 1.5);
-    // floor: a mirror under a polished marble layer
-    const mirror = new Reflector(new THREE.PlaneGeometry(18, len), { textureWidth: 1024, textureHeight: 1024, color: 0x5f626b, clipBias: 0.003 });
-    mirror.rotation.x = -Math.PI / 2; mirror.position.set(0, y0 + 0.002, HALL_END / 2);
-    s.add(mirror);
-    const mt = marbleTex("#e7e4df", "#bfbcc4"); mt.repeat.set(18 / 3, len / 3);
-    const floor = new THREE.Mesh(new THREE.PlaneGeometry(18, len), new THREE.MeshStandardMaterial({ map: mt, roughness: 0.25, transparent: true, opacity: 0.8 }));
-    floor.rotation.x = -Math.PI / 2; floor.position.set(0, y0 + 0.006, HALL_END / 2);
-    s.add(floor);
-    // side walls, back wall and ceiling
-    for (const sx of [-1, 1]) {
-      const w = new THREE.Mesh(new THREE.PlaneGeometry(len, H), wallMat);
-      const g = w.geometry.attributes.uv as THREE.BufferAttribute;
-      for (let i = 0; i < g.count; i++) g.setXY(i, g.getX(i) * len, g.getY(i) * H);
-      w.rotation.y = -sx * Math.PI / 2; w.position.set(sx * 9, y0 + H / 2, HALL_END / 2);
-      s.add(w);
+    // daylight through the skylight, warm lamps along the walls, a soft fill
+    const sky = new THREE.SpotLight(0xeef4ff, 55, 16, 0.62, 0.7, 1.2);
+    sky.position.set(0, 11.5, -0.7); sky.target.position.set(0, FLOOR, -0.7);
+    s.add(sky, sky.target);
+    for (const sx of [-1, 1]) for (const z of [-5, 0, 5]) {
+      const p = new THREE.PointLight(0xffcf96, 7, 11, 1.8); p.position.set(sx * 8.6, FLOOR + 4, z); s.add(p);
     }
-    const back = new THREE.Mesh(new THREE.PlaneGeometry(18, H), wallMat.clone());
-    const gb = back.geometry.attributes.uv as THREE.BufferAttribute;
-    for (let i = 0; i < gb.count; i++) gb.setXY(i, gb.getX(i) * 18, gb.getY(i) * H);
-    back.position.set(0, y0 + H / 2, HALL_END); s.add(back);
-    const ceil = new THREE.Shape([new THREE.Vector2(-9, 0), new THREE.Vector2(9, 0), new THREE.Vector2(9, HALL_END), new THREE.Vector2(-9, HALL_END)]);
-    const sky = new THREE.Path(); sky.absarc(0, -17, 5.5, 0, Math.PI * 2, true); ceil.holes.push(sky);
-    const ceiling = new THREE.Mesh(new THREE.ShapeGeometry(ceil, 48), new THREE.MeshStandardMaterial({ color: 0xcfcbd0, roughness: 0.9, side: THREE.DoubleSide }));
-    ceiling.rotation.x = Math.PI / 2; ceiling.position.y = y0 + H; s.add(ceiling);
-    const dome = new THREE.Mesh(new THREE.SphereGeometry(5.5, 48, 24, 0, Math.PI * 2, 0, Math.PI / 2), new THREE.MeshStandardMaterial({ color: 0xe9e6ea, roughness: 0.8, side: THREE.DoubleSide }));
-    dome.position.set(0, y0 + H, -17); s.add(dome);
-    // the skylight: ribs over a bright disc
-    const disc = new THREE.Mesh(new THREE.CircleGeometry(2.4, 48), new THREE.MeshBasicMaterial({ color: 0xf4f8ff, toneMapped: false }));
-    disc.rotation.x = Math.PI / 2; disc.position.set(0, y0 + H + 5.45, -17); s.add(disc);
-    const ribMat = new THREE.MeshStandardMaterial({ color: 0x8f8a92 });
-    for (let k = 0; k < 8; k++) {
-      const rib = new THREE.Mesh(new THREE.BoxGeometry(4.8, 0.06, 0.08), ribMat);
-      rib.rotation.set(Math.PI / 2, 0, (k * Math.PI) / 8); rib.position.copy(disc.position).add(V(0, -0.02, 0)); s.add(rib);
-    }
-    // shafts of light from the skylight
-    const shaft = new THREE.MeshBasicMaterial({ map: gradientTex([[0, "rgba(235,242,255,.16)"], [1, "rgba(235,242,255,0)"]]), transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide });
-    for (const [x, z, r] of [[-0.9, -16.5, 0.6], [1.0, -17.6, 0.5]] as const) {
-      const c = new THREE.Mesh(new THREE.CylinderGeometry(r, r * 1.5, H + 2, 32, 1, true), shaft);
-      c.position.set(x, y0 + (H + 2) / 2, z); s.add(c);
-    }
-    // colonnades along both sides
-    const colMat = new THREE.MeshStandardMaterial({ map: limestoneTex("#ebe7e3"), bumpMap: fluteBump(), bumpScale: 2, roughness: 0.7 });
-    const stone = new THREE.MeshStandardMaterial({ map: limestoneTex("#e2dfdc"), roughness: 0.8 });
-    for (const sx of [-1, 1]) for (const z of [-2.5, -7, -11.5, -16, -20.5]) {
-      const g = new THREE.Group();
-      const b = box(1.2, 0.45, 1.2, stone); b.position.y = 0.22; g.add(b);
-      const sh = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.46, 7.4, 40), colMat); sh.position.y = 4.15; g.add(sh);
-      const cap = box(1.25, 0.3, 1.25, stone); cap.position.y = 8.0; g.add(cap);
-      g.position.set(sx * 5.8, y0, z); s.add(g);
-    }
-    for (const sx of [-1, 1]) { const beam = box(1.3, 0.7, len, stone, 1.5); beam.position.set(sx * 5.8, y0 + 8.5, HALL_END / 2); s.add(beam); }
-    // banners and lanterns on the side walls
-    const banner = this.tex("/intro3d/banner.webp");
-    for (const sx of [-1, 1]) for (const z of [-6.5, -16]) {
-      const b = new THREE.Mesh(new THREE.PlaneGeometry(1.4, 4.8), new THREE.MeshStandardMaterial({ map: banner, roughness: 0.9 }));
-      b.rotation.y = -sx * Math.PI / 2; b.position.set(sx * 8.97, y0 + 6.1, z); s.add(b);
-    }
-    for (const sx of [-1, 1]) for (const z of [-4, -11.5, -19]) {
-      const l = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.12, 0.42, 8), new THREE.MeshStandardMaterial({ color: 0xffd9a0, emissive: 0xffb45e, emissiveIntensity: 2.5 }));
-      l.position.set(sx * 8.8, y0 + 3.6, z); s.add(l);
-      const p = new THREE.PointLight(0xffc888, 6, 9, 2); p.position.set(sx * 8.4, y0 + 3.6, z); s.add(p);
-    }
-    // the back of the hall: a bright archway with the gold emblem above
-    this.hallGlow = new THREE.Mesh(new THREE.PlaneGeometry(4, 6), new THREE.MeshBasicMaterial({ map: gradientTex([[0, "#ffffff"], [1, "#dfe8f8"]]), toneMapped: false }));
-    this.hallGlow.position.set(0, y0 + 3, HALL_END + 0.02); s.add(this.hallGlow);
-    const emblem = new THREE.Mesh(new THREE.PlaneGeometry(3.6, 2.07), new THREE.MeshStandardMaterial({ map: this.tex("/intro3d/emblem.webp"), roughness: 0.6 }));
-    emblem.position.set(0, y0 + 7.4, HALL_END + 0.03); s.add(emblem);
-    const fill = new THREE.PointLight(0xe8eeff, 14, 30, 1.6); fill.position.set(0, y0 + 8, -15); s.add(fill);
-    const fill2 = new THREE.PointLight(0xfff0dc, 12, 14, 1.8); fill2.position.set(0, y0 + 3, -2); s.add(fill2);
+    const fill = new THREE.PointLight(0xfff2e0, 16, 24, 1.5); fill.position.set(0, FLOOR + 5.5, 3); s.add(fill);
+    const back = new THREE.PointLight(0xe8eeff, 10, 14, 1.6); back.position.set(0, FLOOR + 4.5, -6.5); s.add(back);
 
-    // the button stand
-    const bronze = new THREE.MeshStandardMaterial({ color: 0xa8794a, metalness: 0.85, roughness: 0.32 });
-    const panel = new THREE.MeshStandardMaterial({ color: 0x1f222b, roughness: 0.5, metalness: 0.3 });
-    const ped = new THREE.Group();
-    const body = box(0.75, 1.0, 0.6, bronze); body.position.y = 0.5; ped.add(body);
-    const face = box(0.6, 0.78, 0.02, panel); face.position.set(0, 0.48, 0.31); ped.add(face);
-    const top = box(0.86, 0.08, 0.7, bronze); top.position.y = 1.04; ped.add(top);
-    const slab = box(0.74, 0.02, 0.58, panel); slab.position.y = 1.09; ped.add(slab);
-    this.button = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.13, 0.04, 40), new THREE.MeshStandardMaterial({ color: 0x8fb4ff, emissive: 0x3f72ff, emissiveIntensity: 1.2, roughness: 0.3 }));
-    this.button.position.set(0.02, 1.12, 0.02); ped.add(this.button);
-    this.buttonRing = new THREE.Mesh(new THREE.TorusGeometry(0.17, 0.012, 12, 48), new THREE.MeshBasicMaterial({ color: 0x9cc0ff, toneMapped: false }));
-    this.buttonRing.rotation.x = Math.PI / 2; this.buttonRing.position.set(0.02, 1.115, 0.02); ped.add(this.buttonRing);
-    ped.position.set(BUTTON_POS.x, y0, BUTTON_POS.z);
-    ped.rotation.y = 0.35;
-    s.add(ped);
-
-    // the projector on the floor and its beam
+    // the projector on the floor and its beam, under the holograms
     const ringMat = (o: number) => new THREE.MeshBasicMaterial({ color: 0x8fb2ff, transparent: true, opacity: o, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false, side: THREE.DoubleSide });
     for (const [r, w, o] of [[1.5, 0.05, 0.7], [1.1, 0.03, 0.55], [0.7, 0.06, 0.8], [2.1, 0.02, 0.35]] as const) {
       const ring = new THREE.Mesh(new THREE.RingGeometry(r - w, r, 64), ringMat(o));
-      ring.rotation.x = -Math.PI / 2; ring.position.set(0.35, y0 + 0.02, -11.4);
+      ring.rotation.x = -Math.PI / 2; ring.position.copy(PROJECTOR);
       s.add(ring); this.rings.push(ring);
     }
     this.beam = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.75, 1.05, 2.4, 48, 1, true),
+      new THREE.CylinderGeometry(0.85, 1.15, 2.2, 48, 1, true),
       new THREE.MeshBasicMaterial({ map: gradientTex([[0, "rgba(150,185,255,0)"], [1, "rgba(150,185,255,.35)"]]), transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, toneMapped: false, opacity: 0.22 }),
     );
-    this.beam.position.set(0.35, y0 + 1.2, -11.4); s.add(this.beam);
+    this.beam.position.set(PROJECTOR.x, FLOOR + 1.1, PROJECTOR.z); s.add(this.beam);
   }
 
   // Holograms are drawn on canvases so they carry the real map and charts.
@@ -664,28 +408,28 @@ export class IntroWorld {
     const panel = (w: number, h: number, paint: (g: CanvasRenderingContext2D, W: number, H: number) => void) =>
       canvasTex(Math.round(w * 400), Math.round(h * 400), (g) => {
         const W = g.canvas.width, H = g.canvas.height;
-        g.fillStyle = "rgba(190,210,255,.16)"; g.fillRect(0, 0, W, H);
+        g.fillStyle = "rgba(40,78,170,.34)"; g.fillRect(0, 0, W, H);
         g.strokeStyle = "rgba(210,228,255,.95)"; g.lineWidth = 6; g.strokeRect(3, 3, W - 6, H - 6);
         g.fillStyle = "rgba(220,232,255,.9)"; g.fillRect(28, 26, W * 0.28, 10);
         paint(g, W, H);
       }, false);
-    const y0 = LAND_Y;
+    const y0 = FLOOR;
     const specs: [number, number, number, number, number, number, (g: CanvasRenderingContext2D, W: number, H: number) => void][] = [
-      [2.8, 1.8, 0.35, y0 + 2.45, -11.6, 0, (g, W, H) => draw.map(g, W, H)],
-      [1.5, 1.08, -2.15, y0 + 2.15, -11.15, 0.28, (g, W, H) => {
+      [3.0, 1.95, 0, y0 + 3.05, -1.9, 0.12, (g, W, H) => draw.map(g, W, H)],
+      [1.9, 1.37, -2.75, y0 + 2.7, -1.2, 0.42, (g, W, H) => {
         const hs = [0.32, 0.5, 0.42, 0.72, 0.6, 0.85];
         hs.forEach((v, i) => { g.fillStyle = "rgba(170,198,255,.95)"; g.fillRect(50 + i * (W - 100) / 6, H - 40 - v * (H - 110), (W - 100) / 6 - 18, v * (H - 110)); });
       }],
-      [1.45, 1.35, 2.8, y0 + 2.5, -11.15, -0.28, (g, W, H) => {
+      [1.85, 1.72, 2.85, y0 + 2.95, -1.6, -0.1, (g, W, H) => {
         const r = Math.min(W, H) * 0.3, cx = W / 2, cy = H / 2 + 14;
         g.lineWidth = r * 0.42; g.strokeStyle = "rgba(170,198,255,.35)"; g.beginPath(); g.arc(cx, cy, r, 0, Math.PI * 2); g.stroke();
         g.strokeStyle = "rgba(200,220,255,.95)"; g.beginPath(); g.arc(cx, cy, r, -Math.PI / 2, Math.PI * 0.9); g.stroke();
       }],
-      [1.3, 0.85, -3.6, y0 + 3.3, -12.4, 0.4, (g, W, H) => {
+      [1.3, 0.85, -4.6, y0 + 3.9, -3.2, 0.55, (g, W, H) => {
         g.strokeStyle = "rgba(200,220,255,.9)"; g.lineWidth = 6; g.beginPath();
         [0.7, 0.5, 0.58, 0.35, 0.42, 0.2].forEach((v, i) => { const x = 40 + i * (W - 80) / 5, y = 60 + v * (H - 100); i ? g.lineTo(x, y) : g.moveTo(x, y); }); g.stroke();
       }],
-      [1.3, 0.95, 4.2, y0 + 3.5, -12.4, -0.42, (g, W, H) => {
+      [1.3, 0.95, 4.7, y0 + 4.1, -3.4, -0.3, (g, W, H) => {
         for (let i = 0; i < 4; i++) { g.fillStyle = "rgba(200,220,255,.85)"; g.beginPath(); g.arc(50, 80 + i * (H - 110) / 4, 12, 0, 7); g.fill(); g.fillRect(80, 72 + i * (H - 110) / 4, W * 0.55, 14); }
       }],
     ];
@@ -704,7 +448,7 @@ export class IntroWorld {
     this.renderer.setSize(w, h, false);
     this.camera.aspect = w / h;
     // keep the building in view on tall phone screens too
-    this.camera.fov = w / h < 1 ? 72 : 58;
+    this.camera.fov = w / h < 1 ? 74 : 58;
     this.camera.updateProjectionMatrix();
     this.overlayCam.right = w; this.overlayCam.top = h; this.overlayCam.updateProjectionMatrix();
   }
@@ -750,7 +494,7 @@ export class IntroWorld {
     this.rings.forEach((r, i) => (r.rotation.z = time * (i % 2 ? -0.25 : 0.35)));
     this.holo.forEach((h, i) => (h.position.y += Math.sin(time * 1.3 + i) * 0.0009));
     (this.motes.geometry.attributes.position as THREE.BufferAttribute).array.forEach((_, i, a) => {
-      if (i % 3 === 1) { (a as Float32Array)[i] += 0.0015; if (a[i] > LAND_Y + 3.6) (a as Float32Array)[i] = LAND_Y; }
+      if (i % 3 === 1) { (a as Float32Array)[i] += 0.0015; if (a[i] > 3.6) (a as Float32Array)[i] = 0; }
     });
     this.motes.geometry.attributes.position.needsUpdate = true;
 
@@ -830,23 +574,21 @@ export class IntroWorld {
     }
   }
 
-  // From the plaza, up the stairs, to the doors.
+  // From the end of the walk, across the plaza, up the stairs, to the doors.
   async climb() {
     this.look.x = 0; this.look.y = 0;
-    const door = V(0, LAND_Y + 2.1, 0);
+    const door = V(0, 3.0, DOOR_Z);
     const steps: Parameters<IntroWorld["walk"]>[0] = [];
-    // plaza strides to the foot of the stairs
-    const z0 = this.pose.pos.z, zFoot = STAIR_FRONT + 0.3, n = 8;
-    for (let i = 1; i <= n; i++) steps.push({ to: V(0, EYE, lerp(z0, zFoot, i / n)), dur: i === 1 ? 0.55 : 0.44, look: V(0, 3.2, 0), pitch: -0.04 * (i / n) });
+    // strides to the foot of the stairs
+    const z0 = this.pose.pos.z, zFoot = STAIR_FRONT + 0.35, n = 10;
+    for (let i = 1; i <= n; i++) steps.push({ to: V(0, EYE, lerp(z0, zFoot, i / n)), dur: i === 1 ? 0.55 : 0.43, look: V(0, 4.4, DOOR_Z), pitch: -0.05 * (i / n) });
     // one stair per step, looking down at the stairs a little; a stumble on the fourth
-    for (let i = 0; i < STEPS; i++) {
-      const floor = (i + 1) * STEP_R, z = LAND_Z + (STEPS - i) * STEP_T - STEP_T / 2;
-      steps.push({ to: V(0, floor + EYE, z), dur: i === 3 ? 0.85 : 0.46, kind: i === 3 ? "stumble" : "stair", look: door, pitch: -0.16 });
+    for (let i = 0; i < STAIRS; i++) {
+      const top = (i + 1) * STAIR_R, z = STAIR_FRONT - i * STAIR_T - STAIR_T / 2;
+      steps.push({ to: V(0, top + EYE, z), dur: i === 3 ? 0.85 : 0.48, kind: i === 3 ? "stumble" : "stair", look: door, pitch: -0.16 });
     }
-    steps.push({ to: V(0, LAND_Y + EYE, LAND_Z - 0.25), dur: 0.5, kind: "stair", look: door, pitch: -0.04 });
-    // two calm paces across the landing, slowing at the doors
-    steps.push({ to: V(0, LAND_Y + EYE, 3.55), dur: 0.5, look: door });
-    steps.push({ to: V(0, LAND_Y + EYE, 3.2), dur: 0.6, look: door });
+    // a calm pace onto the landing, slowing at the doors
+    steps.push({ to: V(0, LAND + EYE, STOP_Z), dur: 0.65, look: door, pitch: 0.02 });
     await this.walk(steps);
   }
 
@@ -855,11 +597,11 @@ export class IntroWorld {
     await this.run(0.35, (t) => (seam.opacity = t));
     await this.run(1.7, (t) => {
       const k = t < 0.5 ? 2 * t * t : 1 - (-2 * t + 2) ** 2 / 2;
-      this.doorL.rotation.y = 1.85 * k;
-      this.doorR.rotation.y = -1.85 * k;
-      this.spill.forEach((m, i) => {
+      this.doorL.rotation.y = 2.35 * k;
+      this.doorR.rotation.y = -2.35 * k;
+      this.spill.forEach((m) => {
         if (m.material instanceof THREE.ShaderMaterial) m.material.uniforms.strength.value = smooth(0, 0.7, t);
-        else (m.material as THREE.MeshBasicMaterial).opacity = 0.8 * smooth(0.1, 0.8, t) * (i ? 1 : 1);
+        else (m.material as THREE.MeshBasicMaterial).opacity = 0.8 * smooth(0.1, 0.8, t);
       });
       (this.motes.material as THREE.PointsMaterial).opacity = 0.8 * smooth(0.2, 0.9, t);
       this.doorLight.intensity = 60 * smooth(0, 0.8, t);
@@ -867,36 +609,34 @@ export class IntroWorld {
     });
   }
 
-  // Through the doorway and across the hall to the button stand.
+  // Through the doorway, a look into the hall, then a turn to the records stand on the right.
   async enter() {
-    const target = V(0.35, LAND_Y + 1.85, -11.5);
-    const final = V(-0.95, LAND_Y + EYE, -4.45);
+    const target = V(1.0, FLOOR + 2.1, -1.6); // between the holograms and the stand
+    const final = V(KIOSK.x - 1.05, FLOOR + EYE, KIOSK.z + 2.05);
     const fade = this.run(1.4, (t) => {
       this.spill.forEach((m) => {
         if (m.material instanceof THREE.ShaderMaterial) m.material.uniforms.strength.value = 1 - smooth(0.4, 1, t);
         else (m.material as THREE.MeshBasicMaterial).opacity = 0.8 * (1 - smooth(0.4, 1, t));
       });
     });
-    const pts = [V(0, LAND_Y + EYE, 2.35), V(0, LAND_Y + EYE, 1.2), V(0, LAND_Y + EYE, 0.05), V(-0.1, LAND_Y + EYE, -0.9), V(-0.35, LAND_Y + EYE, -1.9), V(-0.6, LAND_Y + EYE, -2.9), V(-0.82, LAND_Y + EYE, -3.8), final];
-    const looks = [V(0, LAND_Y + 2.2, -12), V(0, LAND_Y + 2.4, -12), V(0, LAND_Y + 2.4, -12), V(0.1, LAND_Y + 2.3, -12), V(0.2, LAND_Y + 2.1, -12), target, target, target];
-    await this.walk(pts.map((p, i) => ({ to: p, dur: i === pts.length - 1 ? 0.7 : i < 3 ? 0.42 : 0.48, look: looks[i], pitch: i > 4 ? -0.03 : 0 })));
+    const y = (z: number) => (z > DOOR_Z ? LAND : FLOOR) + EYE;
+    const path: [number, number][] = [[0, 10.4], [0, 9.6], [0.25, 8.9], [0.9, 8.35]];
+    const pts = [...path.map(([x, z]) => V(x, y(z), z)), final];
+    const ahead = V(0, FLOOR + 2.6, -4);
+    const looks = pts.map((_, i) => (i < 3 ? ahead : target));
+    await this.walk(pts.map((p, i) => ({ to: p, dur: i === pts.length - 1 ? 0.75 : i < 3 ? 0.44 : 0.52, look: looks[i], pitch: 0 })));
     await fade;
   }
 
-  // The hand lands on the button: it lights up, the projector flares, the holograms sharpen.
+  // The hand lands on the touch panel: it lights up, the projector flares, the holograms sharpen.
   async press() {
-    const btn = this.button.material as THREE.MeshStandardMaterial;
-    const y0 = this.button.position.y;
-    await this.run(0.18, (t) => (this.button.position.y = y0 - 0.015 * t));
     const beam = this.beam.material as THREE.MeshBasicMaterial;
     await this.run(0.9, (t) => {
-      btn.emissiveIntensity = 1.2 + 5 * bump(t, 0.25, 0.25);
-      this.buttonRing.scale.setScalar(1 + 0.25 * Math.sin(Math.PI * t));
+      this.buttonMats.forEach((m, i) => (m.emissiveIntensity = this.buttonBase[i] * (1 + 3 * bump(t, 0.25, 0.25))));
       beam.opacity = 0.22 + 0.5 * bump(t, 0.35, 0.3) + 0.08 * t;
       this.rings.forEach((r) => r.scale.setScalar(1 + 0.12 * bump(t, 0.3, 0.25)));
       this.holo.forEach((h) => ((h.material as THREE.MeshBasicMaterial).opacity = lerp(this.holoBase, 1, smooth(0.1, 0.8, t))));
       this.holoGlow.forEach((g) => ((g.material as THREE.MeshBasicMaterial).opacity = 0.4 + 0.5 * smooth(0.1, 0.8, t)));
-      if (t > 0.3) this.button.position.y = y0;
     });
   }
 
@@ -923,3 +663,4 @@ export class IntroWorld {
     return { x: ((v.x + 1) / 2) * this.w, y: ((1 - v.y) / 2) * this.h };
   }
 }
+
