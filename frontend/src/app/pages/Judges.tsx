@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { Search, Sparkles } from "lucide-react";
-import { fetchJudgeCases, fetchJudgeStats, fetchJudges, fetchOutlierBrief, type JudgeCasesPage, type JudgeStats } from "../api";
+import { fetchJudgeCases, fetchJudgeProfile, fetchJudgeStats, fetchJudges, fetchOutlierBrief, type JudgeCasesPage, type JudgeProfileInfo, type JudgeStats } from "../api";
+import { shortDate } from "../format";
 import { Benchmark, CaseTable, Pager, Panel, Stat } from "../ui/bits";
 import { go } from "../route";
 import { useLanguage } from "../LanguageContext";
@@ -36,7 +37,7 @@ export function Judges({ state: routeState, judge }: { state?: string; judge?: s
       <div className="pb-6 pt-8">
         <h1 className="text-3xl font-bold tracking-tight text-[var(--bl-navy)] md:text-4xl">Judges</h1>
         <p className="mt-2 max-w-2xl text-[var(--bl-ink-2)]">
-          Look up any judge to see the bail they set, charge by charge, next to every other judge in the state, and the cases behind each number.
+          Bail set by each judge, by charge, compared with other judges in the same state.
         </p>
       </div>
 
@@ -114,6 +115,11 @@ export function JudgeProfile({ judge, state, framing = "public" }: { judge: stri
   const [cases, setCases] = useState<JudgeCasesPage | null>(null);
   const [page, setPage] = useState(1);
   const [brief, setBrief] = useState<{ charge: string; text: string | null } | null>(null);
+  const [info, setInfo] = useState<JudgeProfileInfo | null>(null);
+  useEffect(() => {
+    setInfo(null);
+    fetchJudgeProfile(judge, state).then(setInfo).catch(() => setInfo(null));
+  }, [judge, state]);
 
   useEffect(() => {
     fetchJudgeStats(judge, "all", state).then(setStats).catch(() => setStats({ judge, bailComparison: [], trendData: [] }));
@@ -136,8 +142,20 @@ export function JudgeProfile({ judge, state, framing = "public" }: { judge: stri
   return (
     <div className="min-w-0 space-y-6">
       <Panel className="p-5 md:p-6">
-        <p className="text-sm text-[var(--bl-ink-2)]">{state === "NY" ? "New York" : "Massachusetts"}</p>
-        <h2 className="text-2xl font-bold tracking-tight text-[var(--bl-navy)]">{judge}</h2>
+        <div className="flex items-start gap-4">
+          <Monogram name={judge} />
+          <div className="min-w-0 flex-1">
+            <p className="text-sm text-[var(--bl-ink-2)]">{state === "NY" ? "New York" : "Massachusetts"} judge</p>
+            <h2 className="text-2xl font-bold tracking-tight text-[var(--bl-navy)]">{displayName(judge)}</h2>
+            {info && info.courts.length > 0 && (
+              <p className="mt-1 text-sm text-[var(--bl-ink-2)]">
+                {info.courts.slice(0, 2).map((c) => c.court).join(" · ")}
+                {(info.court_count ?? info.courts.length) > 2 ? ` and ${(info.court_count ?? info.courts.length) - 2} more` : ""}
+                {info.first && info.last ? ` · ${shortDate(info.first)} to ${shortDate(info.last)}` : ""}
+              </p>
+            )}
+          </div>
+        </div>
         <div className="mt-5 grid grid-cols-2 gap-6 sm:grid-cols-3">
           <Stat value={cases ? cases.total.toLocaleString() : "…"} label="Cases" />
           <Stat value={stats ? String(comparable.length) : "…"} label="Charges with enough cases to compare" />
@@ -180,6 +198,25 @@ export function JudgeProfile({ judge, state, framing = "public" }: { judge: stri
         {cases ? <CaseTable cases={cases.cases} /> : <p className="py-6 text-sm text-[var(--bl-ink-2)]">Loading cases…</p>}
         {cases && <Pager page={page} total={cases.total} size={cases.page_size} onPage={setPage} />}
       </Panel>
+    </div>
+  );
+}
+
+// "Callahan, Michael J" reads as "Michael J Callahan".
+function displayName(name: string) {
+  const parts = name.split(",").map((p) => p.trim()).filter(Boolean);
+  if (parts.length === 2 && !/^(jr|sr|ii|iii|iv)\.?$/i.test(parts[1])) return `${parts[1]} ${parts[0]}`;
+  if (parts.length === 3) return `${parts[2]} ${parts[0]}, ${parts[1]}`;
+  return name;
+}
+
+// A monogram in place of a photo: we only show what the court records contain.
+function Monogram({ name }: { name: string }) {
+  const words = displayName(name).replace(/[^A-Za-z\s-]/g, " ").split(/\s+/).filter((w) => w.length > 1 || /[A-Z]/.test(w));
+  const initials = ((words[0]?.[0] ?? "") + (words.length > 1 ? words[words.length - 1][0] : "")).toUpperCase();
+  return (
+    <div className="grid size-14 shrink-0 place-items-center rounded-full bg-[linear-gradient(135deg,#4a6aa3,#1b2745)] font-[family-name:var(--bl-serif)] text-xl font-semibold text-white ring-4 ring-[var(--bl-sky)]" aria-hidden>
+      {initials || "J"}
     </div>
   );
 }

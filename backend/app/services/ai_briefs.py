@@ -34,13 +34,41 @@ class AIUnavailable(RuntimeError):
     """The AI service could not answer. The message is safe to show (no keys or prompts)."""
 
 
+_discovered: str | None = None
+
+
+def _newest_flash() -> str | None:
+    """Ask Google which models this key can use and pick the newest general Flash model."""
+    import re
+
+    names = []
+    for m in get_client().models.list():
+        actions = getattr(m, "supported_actions", None) or []
+        name = (getattr(m, "name", "") or "").removeprefix("models/")
+        if "generateContent" in actions and "flash" in name and not re.search(r"lite|image|tts|live|audio|embed|exp|preview|thinking", name):
+            names.append(name)
+
+    def version(n: str):
+        return [int(x) for x in re.findall(r"\d+", n)] or [0]
+
+    return max(names, key=version) if names else None
+
+
 def generate(prompt: str) -> str:
-    """Ask Gemini, trying the fallback model if the configured one is gone. Raises AIUnavailable."""
+    """Ask Gemini. If the configured model has been retired, find the newest Flash model this
+    key can use and remember it. Raises AIUnavailable with a reason that is safe to show."""
+    global _discovered
     last: Exception | None = None
-    for model in dict.fromkeys(FALLBACK_MODELS):
+    tried: list[str] = []
+
+    def attempt(model: str):
+        tried.append(model)
+        response = get_client().models.generate_content(model=model, contents=prompt)
+        return (getattr(response, "text", None) or "").strip()
+
+    for model in dict.fromkeys([m for m in (_discovered, *FALLBACK_MODELS) if m]):
         try:
-            response = get_client().models.generate_content(model=model, contents=prompt)
-            text = (getattr(response, "text", None) or "").strip()
+            text = attempt(model)
             if text:
                 return text
             last = RuntimeError("empty answer")
@@ -52,6 +80,17 @@ def generate(prompt: str) -> str:
             log.warning("Gemini call failed with model %s: %s %s", model, type(e).__name__, code)
             if code not in (404, "404", "NOT_FOUND"):
                 break
+    else:
+        # every named model is gone: look one up
+        try:
+            found = _newest_flash()
+            if found and found not in tried:
+                text = attempt(found)
+                if text:
+                    _discovered = found
+                    return text
+        except Exception as e:
+            last = e
     code = getattr(last, "code", None) or getattr(last, "status_code", None)
     detail = (getattr(last, "message", None) or str(last) or "").splitlines()[0][:160]
     raise AIUnavailable(f"The AI service is unavailable ({type(last).__name__}{f' {code}' if code else ''}: {detail})")

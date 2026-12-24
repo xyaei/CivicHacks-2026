@@ -3,7 +3,8 @@ from fastapi import APIRouter, Depends, Query
 
 from app.routes.analytics import _judge_stats
 from app.routes.auth import current_account
-from app.services.judge_cases import judge_cases
+from app.cache import ttl_cache
+from app.services.judge_cases import judge_cases, judge_profile
 
 router = APIRouter(tags=["judges"])
 
@@ -19,6 +20,17 @@ def public_judge_cases(
     """One judge's cases, newest first: court, charge, bail, status and certification.
     Public court records; defendant names are never included."""
     return judge_cases(judge, state, date_range, page, page_size)
+
+
+@router.get("/analytics/judge-profile")
+def public_judge_profile(judge: str = Query(..., min_length=2, max_length=120), state: str = Query("MA")):
+    """Courts a judge sits in and the period their records cover. Public, no defendant data."""
+    return _profile(judge, state)
+
+
+@ttl_cache(600)
+def _profile(judge: str, state: str):
+    return judge_profile(judge, state)
 
 
 @router.get("/judge/me/stats")

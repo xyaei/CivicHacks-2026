@@ -17,14 +17,17 @@ class GoogleError(Exception):
         self.message = message
 
 
-def fake_client(behaviour):
+def fake_client(behaviour, available=()):
     calls = []
 
     def generate_content(model, contents):
         calls.append(model)
         return behaviour(model)
 
-    return SimpleNamespace(models=SimpleNamespace(generate_content=generate_content)), calls
+    def list_models():
+        return [SimpleNamespace(name=f"models/{n}", supported_actions=["generateContent"]) for n in available]
+
+    return SimpleNamespace(models=SimpleNamespace(generate_content=generate_content, list=list_models)), calls
 
 
 def test_retired_model_falls_back_to_the_alias(monkeypatch):
@@ -36,6 +39,7 @@ def test_retired_model_falls_back_to_the_alias(monkeypatch):
     client_obj, calls = fake_client(behaviour)
     monkeypatch.setattr(ai_briefs, "get_client", lambda: client_obj)
     monkeypatch.setattr(ai_briefs, "FALLBACK_MODELS", ["old-model", "gemini-flash-latest"])
+    monkeypatch.setattr(ai_briefs, "_discovered", None)
     assert ai_briefs.generate("q") == "Median bail is $5K."
     assert calls == ["old-model", "gemini-flash-latest"]
 
@@ -73,3 +77,18 @@ def test_chat_answers_when_the_database_is_down(monkeypatch):
     r = client.post("/api/chat", json={"question": "median bail?", "language": "en"})
     assert r.status_code == 200
     assert r.json()["response"] == "I do not have that data."
+
+
+def test_when_every_named_model_is_gone_the_newest_flash_is_found(monkeypatch):
+    def behaviour(model):
+        if model == "gemini-3.5-flash":
+            return SimpleNamespace(text="Found it.")
+        raise GoogleError(404, f"models/{model} is not found")
+
+    client_obj, calls = fake_client(behaviour, available=["gemini-2.0-flash", "gemini-3.5-flash", "gemini-3.5-flash-lite", "gemini-3.6-pro"])
+    monkeypatch.setattr(ai_briefs, "get_client", lambda: client_obj)
+    monkeypatch.setattr(ai_briefs, "_discovered", None)
+    monkeypatch.setattr(ai_briefs, "FALLBACK_MODELS", ["gemini-2.5-flash", "gemini-flash-latest"])
+    assert ai_briefs.generate("q") == "Found it."
+    assert calls == ["gemini-2.5-flash", "gemini-flash-latest", "gemini-3.5-flash"]
+    assert ai_briefs._discovered == "gemini-3.5-flash"

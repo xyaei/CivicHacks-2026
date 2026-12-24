@@ -122,9 +122,30 @@ export async function fetchJudgeStats(
 
 export interface AreaMedian {
   name: string;
-  medianBail: number | null; // null when fewer than minCases
-  cases: number;
+  medianBail: number | null; // null when fewer than minCases bail amounts
+  cases: number; // every case in the area
+  withBail?: number; // cases where bail was set
   enoughData: boolean;
+}
+
+export interface CountyDetail {
+  state: string;
+  county: string;
+  total_cases: number;
+  with_bail: number;
+  median_bond: number | null;
+  median_cash: number | null;
+  buckets: number[];
+  charges: { charge: string; cases: number; withBail: number; median: number | null }[];
+  courts: { court: string; cases: number }[];
+  judges: { judge: string; cases: number; withBail: number; median: number | null }[];
+  minCases?: number;
+}
+
+export async function fetchCountyDetail(state: string, county: string, dateRange: string, crime?: string | null): Promise<CountyDetail> {
+  const q = new URLSearchParams({ state, county, date_range: dateRange });
+  if (crime) q.set("crime", crime);
+  return request(`/analytics/county?${q}`);
 }
 
 export interface HeatmapData {
@@ -145,6 +166,14 @@ export interface StateSummary {
   state: string;
   total_cases: number;
   median_bond: number | null;
+  cases_with_bond?: number;
+  data_through?: string | null;
+}
+
+/** Every state's totals, plus how many records are certified on Solana (null when unknown). */
+export async function fetchStatesOverview(dateRange: string): Promise<{ states: StateSummary[]; certified: number | null }> {
+  const data = await request(`/analytics/states?date_range=${encodeURIComponent(dateRange)}`);
+  return { states: Array.isArray(data?.states) ? data.states : [], certified: typeof data?.certified === "number" ? data.certified : null };
 }
 
 export async function fetchStateSummaries(dateRange: string): Promise<StateSummary[]> {
@@ -321,4 +350,17 @@ export interface JudgeCasesPage {
 export async function fetchJudgeCases(judge: string, state = "MA", page = 1, dateRange = "all"): Promise<JudgeCasesPage> {
   const params = new URLSearchParams({ judge, state, page: String(page), date_range: dateRange });
   return request(`/analytics/judge-cases?${params}`);
+}
+
+export interface JudgeProfileInfo {
+  judge: string;
+  state: string;
+  courts: { court: string; cases: number; first: string | null; last: string | null }[];
+  court_count?: number;
+  first: string | null;
+  last: string | null;
+}
+
+export async function fetchJudgeProfile(judge: string, state: string): Promise<JudgeProfileInfo> {
+  return request(`/analytics/judge-profile?judge=${encodeURIComponent(judge)}&state=${encodeURIComponent(state)}`);
 }

@@ -12,9 +12,18 @@ const SUGGESTIONS = [
   "How do I check that a record is real?",
 ];
 
-const SpeechRecognitionAPI =
+// Browser speech recognition, where it exists (Chrome and Safari call it differently).
+type Recognition = {
+  continuous: boolean; interimResults: boolean; lang: string;
+  onresult: ((e: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void) | null;
+  onend: (() => void) | null; onerror: (() => void) | null;
+  start(): void; stop(): void;
+};
+type RecognitionCtor = new () => Recognition;
+const SpeechRecognitionAPI: RecognitionCtor | undefined =
   typeof window !== "undefined"
-    ? window.SpeechRecognition || (window as unknown as { webkitSpeechRecognition?: typeof SpeechRecognition }).webkitSpeechRecognition
+    ? (window as unknown as { SpeechRecognition?: RecognitionCtor; webkitSpeechRecognition?: RecognitionCtor }).SpeechRecognition ??
+      (window as unknown as { webkitSpeechRecognition?: RecognitionCtor }).webkitSpeechRecognition
     : undefined;
 
 // The chat panel that opens from the round button in the lower right.
@@ -27,7 +36,7 @@ export function Assistant({ onClose }: { onClose: () => void }) {
   const [listening, setListening] = useState(false);
   const scrollRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
-  const recognitionRef = useRef<InstanceType<NonNullable<typeof SpeechRecognitionAPI>> | null>(null);
+  const recognitionRef = useRef<Recognition | null>(null);
 
   useEffect(() => { inputRef.current?.focus(); }, []);
   useEffect(() => {
@@ -69,7 +78,7 @@ export function Assistant({ onClose }: { onClose: () => void }) {
     rec.continuous = false;
     rec.interimResults = false;
     rec.lang = "en-US";
-    rec.onresult = (e: SpeechRecognitionEvent) => {
+    rec.onresult = (e) => {
       const said = Array.from(e.results).map((r) => r[0].transcript).join(" ").trim();
       if (said) send(said, true);
     };

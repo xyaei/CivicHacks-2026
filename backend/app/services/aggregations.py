@@ -438,60 +438,74 @@ def get_heatmap(date_range: str, state: str = "MA", crime: Optional[str] = None)
     if code != "MA":
         pipeline = [
             {"$match": match},
-            {"$match": {"bond": {"$ne": None}, "canonical_county": {"$nin": [None, ""]}}},
+            {"$match": {"canonical_county": {"$nin": [None, ""]}}},
             {"$addFields": {
                 "bondNum": {"$convert": {"input": "$bond", "to": "double", "onError": -1, "onNull": -1}},
             }},
-            {"$match": {"bondNum": {"$gte": 0}}},
-            {"$group": {"_id": "$canonical_county", "bonds": {"$push": "$bondNum"}}},
+            {"$group": {
+                "_id": "$canonical_county",
+                "n": {"$sum": 1},
+                "bonds": {"$push": "$bondNum"},  # -1 marks no amount; dropped below
+            }},
         ]
         counties = []
         for row in coll.aggregate(pipeline):
             bonds = _numeric_bonds(row.get("bonds") or [])
-            if not bonds:
-                continue
-            counties.append({"name": row.get("_id"), **_cell(bonds)})
+            counties.append({"name": row.get("_id"), **_cell(bonds, row.get("n", 0))})
         counties.sort(key=lambda item: item["name"] or "")
         return {"state": code, "counties": counties, "massachusetts": [], "boston": [], **_meta(code)}
 
     pipeline = [{"$match": match}]
     pipeline.extend([
-        {"$match": {"bond": {"$ne": None}}},
         {"$addFields": {
             "bondNum": {"$convert": {"input": "$bond", "to": "double", "onError": -1, "onNull": -1}},
             "court": {"$ifNull": ["$court_division", {"$ifNull": ["$court_location", ""]}]},
         }},
-        {"$match": {"bondNum": {"$gte": 0}}},
-        {"$group": {"_id": "$court", "bonds": {"$push": "$bondNum"}}},
+        {"$group": {
+            "_id": "$court",
+            "n": {"$sum": 1},
+            "bonds": {"$push": "$bondNum"},  # -1 marks no amount; dropped below
+        }},
     ])
     by_county: dict[str, list] = {name: [] for name in COUNTIES_ORDER}
     by_boston: dict[str, list] = {name: [] for name in BOSTON_ORDER}
+    n_county = {name: 0 for name in COUNTIES_ORDER}
+    n_boston = {name: 0 for name in BOSTON_ORDER}
     for row in coll.aggregate(pipeline):
         court = row.get("_id") or ""
         bonds = _numeric_bonds(row.get("bonds") or [])
-        if not bonds:
-            continue
         county = _map_court(court, COURT_TO_COUNTY)
         if county in by_county:
             by_county[county].extend(bonds)
+            n_county[county] += row.get("n", 0)
         boston = _map_court(court, COURT_TO_BOSTON)
         if boston in by_boston:
             by_boston[boston].extend(bonds)
+            n_boston[boston] += row.get("n", 0)
 
-    massachusetts = [{"name": name, **_cell(by_county[name])} for name in COUNTIES_ORDER]
+    massachusetts = [{"name": name, **_cell(by_county[name], n_county[name])} for name in COUNTIES_ORDER]
     return {
         "state": "MA",
         "massachusetts": massachusetts,
-        "boston": [{"name": name, **_cell(by_boston[name])} for name in BOSTON_ORDER],
+        "boston": [{"name": name, **_cell(by_boston[name], n_boston[name])} for name in BOSTON_ORDER],
         "counties": massachusetts,
         **_meta("MA"),
     }
 
 
-def _cell(bonds: list) -> dict:
-    """Median only with enough cases; the count is always included."""
+def _cell(bonds: list, total: int | None = None) -> dict:
+    """Median of the bail amounts, only with enough of them.
+
+    cases counts every case in the area; withBail counts the cases where bail was set, which
+    is what the median is taken over.
+    """
     enough = len(bonds) >= MIN_CASES_FOR_MEDIAN
-    return {"medianBail": _median_or_none(bonds) if enough else None, "cases": len(bonds), "enoughData": enough}
+    return {
+        "medianBail": _median_or_none(bonds) if enough else None,
+        "cases": total if total is not None else len(bonds),
+        "withBail": len(bonds),
+        "enoughData": enough,
+    }
 
 
 def _meta(code: str) -> dict:
@@ -579,8 +593,16 @@ def get_state_summaries(date_range: str = "all") -> list[dict]:
             "state": code,
             "total_cases": summary.get("total_cases", 0),
             "median_bond": summary.get("median_bond", 0),
+            "cases_with_bond": summary.get("cases_with_bond", 0),
+            "data_through": summary.get("data_through"),
         })
     return out
+
+
+@ttl_cache(600)
+def count_certified() -> int:
+    """How many records have their fingerprint on Solana (uses the solana_status index)."""
+    return _require_collection().count_documents({"solana_status": "certified"})
 
 
 _LEGACY_MA = {"$or": [{"state": "MA"}, {"state": {"$exists": False}}, {"state": None}, {"state": ""}]}
@@ -634,3 +656,68 @@ def get_audit_feed(limit: int = 10) -> list[dict]:
         }
         for d in docs
     ]
+
+
+BAIL_BUCKETS = [1000, 2500, 5000, 7500, 10000, 25000, float("inf")]
+
+
+def _county_report(total: int, bonds: list, cash: list, charges, courts, judges) -> dict:
+    buckets = [0] * len(BAIL_BUCKETS)
+    for b in bonds:
+        buckets[next(i for i, m in enumerate(BAIL_BUCKETS) if b < m)] += 1
+
+    def ranked(rows, key):
+        out = []
+        for name, n, bs in rows:
+            bs = _numeric_bonds(bs)
+            out.append({key: name, "cases": n, "withBail": len(bs), "median": _median_or_none(bs, MIN_CASES_FOR_MEDIAN)})
+        return out
+
+    return {
+        "total_cases": total,
+        "with_bail": len(bonds),
+        "median_bond": _median_or_none(bonds, MIN_CASES_FOR_MEDIAN),
+        "median_cash": _median_or_none(cash, MIN_CASES_FOR_MEDIAN),
+        "buckets": buckets,
+        "charges": ranked(charges, "charge"),
+        "courts": [{"court": c, "cases": n} for c, n in courts],
+        "judges": ranked(judges, "judge"),
+        "minCases": MIN_CASES_FOR_MEDIAN,
+    }
+
+
+def get_county_detail(state: str, county: str, date_range: str = "all", crime: Optional[str] = None) -> dict:
+    """Everything about one county: totals, how bail amounts spread, top charges, courts and judges."""
+    coll = _require_collection()
+    code = normalize_state(state)
+    match = case_match(date_range, code, default_days=None, crime=crime)
+    if code == "MA":
+        courts = [c for c in coll.distinct("court_division", state_filter(code)) if _map_court(c or "", COURT_TO_COUNTY) == county]
+        area = {"court_division": {"$in": courts}}
+    else:
+        area = {"canonical_county": county}
+    num = lambda f: {"$convert": {"input": f"${f}", "to": "double", "onError": -1, "onNull": -1}}  # noqa: E731
+    pipeline = [
+        {"$match": {"$and": [match, area]}},
+        {"$project": {"b": num("bond"), "c": num("cash"), "charge": "$crime_committed", "court": "$court_division", "judge": "$judge"}},
+        {"$facet": {
+            "total": [{"$count": "n"}],
+            "bail": [{"$match": {"b": {"$gte": 0}}}, {"$group": {"_id": None, "b": {"$push": "$b"}, "c": {"$push": "$c"}}}],
+            "charges": [{"$match": {"charge": {"$nin": [None, ""]}}}, {"$group": {"_id": "$charge", "n": {"$sum": 1}, "b": {"$push": "$b"}}}, {"$sort": {"n": -1}}, {"$limit": 5}],
+            "courts": [{"$match": {"court": {"$nin": [None, ""]}}}, {"$group": {"_id": "$court", "n": {"$sum": 1}}}, {"$sort": {"n": -1}}, {"$limit": 6}],
+            "judges": [{"$match": {"judge": {"$nin": [None, ""]}}}, {"$group": {"_id": "$judge", "n": {"$sum": 1}, "b": {"$push": "$b"}}}, {"$sort": {"n": -1}}, {"$limit": 6}],
+        }},
+    ]
+    f = next(coll.aggregate(pipeline), {})
+    total = (f.get("total") or [{"n": 0}])[0].get("n", 0)
+    bail = (f.get("bail") or [{}])[0]
+    out = _county_report(
+        total,
+        _numeric_bonds(bail.get("b", [])),
+        _numeric_bonds(bail.get("c", [])),
+        [(r["_id"], r["n"], r.get("b", [])) for r in f.get("charges", [])],
+        [(r["_id"], r["n"]) for r in f.get("courts", [])],
+        [(r["_id"], r["n"], r.get("b", [])) for r in f.get("judges", [])],
+    )
+    out.update(state=code, county=county, source="database")
+    return out

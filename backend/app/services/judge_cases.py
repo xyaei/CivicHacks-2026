@@ -67,3 +67,38 @@ def judge_cases(judge: str, state: str = "MA", date_range: str = "all", page: in
     for r in part:
         r.setdefault("state", "MA")
     return {"judge": judge, "state": state, "total": len(rows), "page": page, "page_size": page_size, "cases": [_row(r) for r in part], "source": "csv"}
+
+
+def judge_profile(judge: str, state: str = "MA") -> dict:
+    """Where a judge sits and over what period, from their own case records."""
+    state = normalize_state(state)
+    try:
+        coll = _require_collection()
+        match = {"$and": [case_match("all", state, default_days=None), {"judge": judge}]}
+        courts = list(coll.aggregate([
+            {"$match": match},
+            {"$group": {"_id": "$court_division", "n": {"$sum": 1}, "first": {"$min": "$file_date"}, "last": {"$max": "$file_date"}}},
+            {"$sort": {"n": -1}},
+        ]))
+        rows = [{"court": c["_id"], "cases": c["n"], "first": c.get("first"), "last": c.get("last")} for c in courts if c.get("_id")]
+    except Exception:
+        if state != "MA":
+            return {"judge": judge, "state": state, "courts": [], "first": None, "last": None}
+        raw = csv_heatmap._load_csv()
+        by: dict[str, dict] = {}
+        for r in raw:
+            if " ".join((r.get("judge") or "").split()) != " ".join(judge.split()):
+                continue
+            c = r.get("court_division") or ""
+            if not c:
+                continue
+            e = by.setdefault(c, {"court": c, "cases": 0, "first": None, "last": None})
+            e["cases"] += 1
+            d = r.get("file_date") or None
+            if d:
+                e["first"] = min(e["first"] or d, d)
+                e["last"] = max(e["last"] or d, d)
+        rows = sorted(by.values(), key=lambda e: -e["cases"])
+    firsts = [r["first"] for r in rows if r.get("first")]
+    lasts = [r["last"] for r in rows if r.get("last")]
+    return {"judge": judge, "state": state, "courts": rows[:5], "court_count": len(rows), "first": min(firsts) if firsts else None, "last": max(lasts) if lasts else None}

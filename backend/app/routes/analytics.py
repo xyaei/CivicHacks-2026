@@ -6,6 +6,8 @@ from app.cache import ttl_cache
 
 from app.services import bias, outliers
 from app.services.aggregations import (
+    get_county_detail,
+    count_certified,
     get_summary,
     get_distribution,
     get_distribution_by_category,
@@ -215,8 +217,45 @@ def states(response: Response, date_range: str = Query("all", description="30d |
     for row in states:
         if row["state"] == "MA" and not row.get("total_cases"):
             csv_summary = get_summary_from_csv(date_range)
-            row.update(total_cases=csv_summary.get("total_cases", 0), median_bond=csv_summary.get("median_bond"))
-    return {"states": states}
+            row.update(
+                total_cases=csv_summary.get("total_cases", 0),
+                median_bond=csv_summary.get("median_bond"),
+                cases_with_bond=csv_summary.get("cases_with_bond", 0),
+                data_through=csv_summary.get("data_through"),
+            )
+    try:
+        certified = count_certified()
+    except Exception:
+        certified = None
+    return {"states": states, "certified": certified}
+
+
+@ttl_cache(600)
+def _county(state: str, county: str, date_range: str, crime: str | None):
+    state = normalize_state(state)
+    try:
+        out = get_county_detail(state, county, date_range, crime)
+        if out["total_cases"] > 0:
+            return out
+    except Exception:
+        pass
+    if state == "MA" and not crime:
+        from app.services.csv_heatmap import get_county_detail_from_csv
+
+        return get_county_detail_from_csv(county, date_range)
+    return {"state": state, "county": county, "total_cases": 0, "with_bail": 0, "median_bond": None, "median_cash": None,
+            "buckets": [], "charges": [], "courts": [], "judges": [], "source": "unavailable"}
+
+
+@router.get("/county")
+def county_detail(
+    county: str = Query(..., min_length=2, max_length=60),
+    state: str = Query("MA", description="MA | NY | PA"),
+    date_range: str = Query("all"),
+    crime: str | None = Query(None),
+):
+    """One county in depth: case totals, how bail amounts spread, top charges, courts and judges."""
+    return _county(state, county, date_range, crime)
 
 
 def _top_judge(state: str = "MA"):

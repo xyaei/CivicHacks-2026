@@ -301,12 +301,13 @@ def _area_for(r: dict, canonical_key: str, mapping: dict) -> str:
     return ""
 
 
-def _cell(bonds: list) -> dict:
-    """Median only when there are enough cases; the count is always included."""
+def _cell(bonds: list, total: int | None = None) -> dict:
+    """Median of the bail amounts, only when there are enough; cases counts every case."""
     enough = len(bonds) >= MIN_CASES_FOR_MEDIAN
     return {
         "medianBail": round(statistics.median(bonds), 2) if bonds and enough else None,
-        "cases": len(bonds),
+        "cases": total if total is not None else len(bonds),
+        "withBail": len(bonds),
         "enoughData": enough,
     }
 
@@ -318,19 +319,24 @@ def get_heatmap_from_csv(date_range: str) -> dict:
     """
     rows = _filter_rows_by_date(_load_csv(), date_range)
     by_county, by_boston = defaultdict(list), defaultdict(list)
+    n_county, n_boston = defaultdict(int), defaultdict(int)
     for r in rows:
         bond = _bond_val(r)
+        county = _area_for(r, "canonical_county", COURT_TO_COUNTY)
+        boston = _area_for(r, "canonical_boston", COURT_TO_BOSTON)
+        if county:
+            n_county[county] += 1
+        if boston:
+            n_boston[boston] += 1
         if bond is None:
             continue
-        county = _area_for(r, "canonical_county", COURT_TO_COUNTY)
         if county:
             by_county[county].append(bond)
-        boston = _area_for(r, "canonical_boston", COURT_TO_BOSTON)
         if boston:
             by_boston[boston].append(bond)
     return {
-        "massachusetts": [{"name": c, **_cell(by_county.get(c, []))} for c in COUNTIES_ORDER],
-        "boston": [{"name": n, **_cell(by_boston.get(n, []))} for n in BOSTON_ORDER],
+        "massachusetts": [{"name": c, **_cell(by_county.get(c, []), n_county.get(c, 0))} for c in COUNTIES_ORDER],
+        "boston": [{"name": n, **_cell(by_boston.get(n, []), n_boston.get(n, 0))} for n in BOSTON_ORDER],
         "minCases": MIN_CASES_FOR_MEDIAN,
         "data_through": latest_file_date_csv(),
         "source": "csv_snapshot",
@@ -367,3 +373,35 @@ def get_heatmap_grid_from_csv(date_range: str) -> dict:
         "minCases": MIN_CASES_FOR_MEDIAN,
         "source": "csv_snapshot",
     }
+
+
+def get_county_detail_from_csv(county: str, date_range: str = "all") -> dict:
+    """The county report from the Massachusetts CSV, when the database is unavailable."""
+    from app.services.aggregations import _county_report  # same shape as the database answer
+
+    rows = [r for r in _filter_rows_by_date(_load_csv(), date_range) if _area_for(r, "canonical_county", COURT_TO_COUNTY) == county]
+    bonds, cash = [], []
+    charges, courts, judges = defaultdict(list), defaultdict(int), defaultdict(list)
+    for r in rows:
+        b = _bond_val(r)
+        if b is not None:
+            bonds.append(b)
+            try:
+                c = float((r.get("cash") or "").strip())
+                if c >= 0:
+                    cash.append(c)
+            except ValueError:
+                pass
+        ch = (r.get("crime_committed") or "").strip()
+        if ch:
+            charges[ch].append(b if b is not None else -1)
+        ct = (r.get("court_division") or "").strip()
+        if ct:
+            courts[ct] += 1
+        jd = " ".join((r.get("judge") or "").split())
+        if jd:
+            judges[jd].append(b if b is not None else -1)
+    top = lambda d: sorted(((k, len(v), v) for k, v in d.items()), key=lambda x: -x[1])  # noqa: E731
+    out = _county_report(len(rows), bonds, cash, top(charges)[:5], sorted(courts.items(), key=lambda x: -x[1])[:6], top(judges)[:6])
+    out.update(state="MA", county=county, source="csv_snapshot")
+    return out

@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
-import { fetchCategories, fetchHeatmap, fetchStateSummaries, fetchSummary, type AreaMedian, type StateSummary, type Summary } from "../api";
-import { Panel, Stat } from "../ui/bits";
+import { fetchCategories, fetchCountyDetail, fetchHeatmap, fetchStatesOverview, fetchSummary, type AreaMedian, type CountyDetail, type StateSummary, type Summary } from "../api";
+import { CountyPanel } from "../ui/CountyPanel";
+import { Panel } from "../ui/bits";
 import { UsMap, countyKey, type AreaValue } from "../ui/UsMap";
 import { bailColor, shortMoney } from "../ui/scale";
 import { shortDate } from "../format";
@@ -22,17 +23,28 @@ export function Explore() {
   const [crime, setCrime] = useState("");
   const [categories, setCategories] = useState<string[]>([]);
   const [states, setStates] = useState<StateSummary[]>([]);
+  const [certified, setCertified] = useState<number | null>(null);
   const [selected, setSelected] = useState<string | null>(null);
   const [summary, setSummary] = useState<Summary | null>(null);
   const [areas, setAreas] = useState<AreaMedian[]>([]);
   const [minCases, setMinCases] = useState(10);
   const [hoverCounty, setHoverCounty] = useState<string | null>(null);
+  const [county, setCounty] = useState<string | null>(null);
+  const [countyDetail, setCountyDetail] = useState<CountyDetail | null>(null);
+  useEffect(() => { setCounty(null); }, [selected]);
+  useEffect(() => {
+    setCountyDetail(null);
+    if (!selected || !county) return;
+    fetchCountyDetail(selected, county, dateRange, crime || null).then(setCountyDetail).catch(() => setCountyDetail(null));
+  }, [selected, county, dateRange, crime]);
 
   useEffect(() => {
     fetchCategories().then(setCategories).catch(() => setCategories([]));
   }, []);
   useEffect(() => {
-    fetchStateSummaries(dateRange).then(setStates).catch(() => setStates([]));
+    fetchStatesOverview(dateRange)
+      .then((o) => { setStates(o.states); setCertified(o.certified); })
+      .catch(() => setStates([]));
   }, [dateRange]);
   useEffect(() => {
     setSummary(null);
@@ -54,7 +66,7 @@ export function Explore() {
   }, [states]);
   const countyValues = useMemo(() => {
     const out: Record<string, AreaValue> = {};
-    for (const a of areas) out[countyKey(a.name)] = { median: a.medianBail, cases: a.cases };
+    for (const a of areas) out[countyKey(a.name)] = { median: a.medianBail, cases: a.cases, withBail: a.withBail };
     return out;
   }, [areas]);
   const ranked = useMemo(
@@ -63,14 +75,33 @@ export function Explore() {
   );
   const maxMedian = Math.max(1, ...ranked.map((a) => a.medianBail ?? 0));
   const withData = states.filter((s) => s.total_cases > 0);
+  const latest = (list: (string | null | undefined)[]) => list.filter(Boolean).sort().pop() ?? null;
+  const pct = (part?: number, whole?: number) => (whole ? `${Math.round(((part ?? 0) / whole) * 100)}%` : "—");
+  const records = withData.reduce((n, s) => n + s.total_cases, 0);
+  const withBail = withData.reduce((n, s) => n + (s.cases_with_bond ?? 0), 0);
+  const tiles: { label: string; value: string; note?: string }[] = selected
+    ? [
+        { label: "Cases", value: summary ? summary.total_cases.toLocaleString() : "…", note: crime || "All charges" },
+        { label: "Median bail", value: summary ? shortMoney(summary.median_bond) : "…", note: "where bail was set" },
+        { label: "Bail set", value: summary ? pct(summary.cases_with_bond, summary.total_cases) : "…", note: summary ? `${summary.cases_with_bond.toLocaleString()} cases` : undefined },
+        { label: "Median cash bail", value: summary ? shortMoney(summary.median_cash) : "…" },
+        { label: "Records through", value: summary?.data_through ? shortDate(summary.data_through) : "…" },
+      ]
+    : [
+        { label: "Court records", value: records ? records.toLocaleString() : "…", note: withData.length ? `${withData.length} ${withData.length === 1 ? "state" : "states"}` : undefined },
+        { label: "Bail set", value: pct(withBail, records), note: withBail ? `${withBail.toLocaleString()} cases` : undefined },
+        { label: "Highest state median", value: withData.length ? shortMoney(Math.max(...withData.map((s) => s.median_bond ?? 0))) : "…", note: withData.length ? STATE_NAMES[[...withData].sort((a, b) => (b.median_bond ?? 0) - (a.median_bond ?? 0))[0].state] : undefined },
+        { label: "Certified on Solana", value: certified === null ? "—" : certified.toLocaleString(), note: "fingerprints on chain" },
+        { label: "Records through", value: latest(withData.map((s) => s.data_through)) ? shortDate(latest(withData.map((s) => s.data_through))!) : "…" },
+      ];
 
   return (
     <div className="mx-auto flex max-w-[1400px] flex-col px-4 pb-10 md:px-8 lg:h-[calc(100dvh-4rem)] lg:pb-5">
       <div className="flex flex-wrap items-end justify-between gap-4 pb-4 pt-5">
         <div className="max-w-2xl">
-          <h1 className="text-3xl font-bold tracking-tight text-[var(--bl-navy)]">How bail is set, court by court</h1>
+          <h1 className="text-3xl font-bold tracking-tight text-[var(--bl-navy)]">Bail across the courts</h1>
           <p className="mt-1 text-[var(--bl-ink-2)]">
-            Median bail from public court records. Pick a state to see its counties, or open a judge's record in Judges.
+            Median bail by state and county, from public court records. Select a state for county detail.
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
@@ -86,6 +117,22 @@ export function Explore() {
         </div>
       </div>
 
+      <div className="mb-4 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
+        {tiles.map((t, i) => (
+          <motion.div
+            key={`${selected ?? "all"}-${t.label}`}
+            initial={{ opacity: 0, y: 6 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: 0.3, delay: i * 0.04 }}
+            className={`rounded-lg border border-[var(--bl-line)] bg-white px-4 py-3 ${i === 4 ? "hidden sm:block" : ""}`}
+          >
+            <p className="text-xs font-medium text-[var(--bl-ink-2)]">{t.label}</p>
+            <p className="mt-0.5 truncate text-2xl font-semibold tabular-nums text-[var(--bl-navy)]">{t.value}</p>
+            {t.note && <p className="truncate text-xs text-[var(--bl-ink-2)]">{t.note}</p>}
+          </motion.div>
+        ))}
+      </div>
+
       <div className="grid gap-5 lg:min-h-0 lg:flex-1 lg:grid-cols-[minmax(0,1fr)_22rem]">
         <Panel className="p-4 md:p-5 lg:min-h-0" introTarget="0">
           <UsMap
@@ -95,6 +142,8 @@ export function Explore() {
             countyValues={countyValues}
             highlightedCounty={hoverCounty}
             onHoverCounty={setHoverCounty}
+            selectedCounty={county}
+            onSelectCounty={setCounty}
             minCases={minCases}
           />
         </Panel>
@@ -108,19 +157,20 @@ export function Explore() {
                   {crime || "All charges"}
                   {summary?.data_through ? `, records through ${shortDate(summary.data_through)}` : ""}
                 </p>
-                <div className="mt-5 grid grid-cols-2 gap-5">
-                  <Stat value={summary ? summary.total_cases.toLocaleString() : "…"} label="Cases" />
-                  <Stat value={summary ? shortMoney(summary.median_bond) : "…"} label="Median bail" note={summary ? `${summary.cases_with_bond.toLocaleString()} cases with bail set` : undefined} />
-                </div>
                 {summary?.most_common_charge && (
-                  <p className="mt-5 text-sm text-[var(--bl-ink-2)]">
+                  <p className="mt-3 text-sm text-[var(--bl-ink-2)]">
                     Most common charge: <span className="text-[var(--bl-ink)]">{summary.most_common_charge}</span>
                   </p>
                 )}
               </Panel>
+              {county ? (
+                <div className="mt-4 flex flex-col lg:min-h-0 lg:flex-1">
+                  <CountyPanel detail={countyDetail} name={county} state={selected} onBack={() => setCounty(null)} />
+                </div>
+              ) : (
               <Panel className="mt-4 flex flex-col p-5 lg:min-h-0 lg:flex-1">
                 <h3 className="font-semibold text-[var(--bl-ink)]">Counties by median bail</h3>
-                <p className="mt-0.5 text-xs text-[var(--bl-ink-2)]">Where the court sits, not where people live. Gray means fewer than {minCases} cases.</p>
+                <p className="mt-0.5 text-xs text-[var(--bl-ink-2)]">By the county where the court sits. Click a county for details. Gray means fewer than {minCases} bail amounts.</p>
                 <ul className="mt-3 max-h-[26rem] space-y-1 overflow-y-auto pr-1 lg:max-h-none lg:min-h-0 lg:flex-1 lg:pb-12">
                   {ranked.map((a) => {
                     const lit = hoverCounty && countyKey(hoverCounty) === countyKey(a.name);
@@ -129,7 +179,8 @@ export function Explore() {
                         key={a.name}
                         onMouseEnter={() => setHoverCounty(a.name)}
                         onMouseLeave={() => setHoverCounty(null)}
-                        className={`rounded-md px-2 py-1.5 ${lit ? "bg-[#fff4d6]" : ""}`}
+                        onClick={() => setCounty(a.name)}
+                        className={`cursor-pointer rounded-md px-2 py-1.5 ${lit ? "bg-[#fff4d6]" : "hover:bg-[#f6f1ea]"}`}
                       >
                         <div className="flex items-baseline justify-between text-sm">
                           <span className="truncate">{a.name}</span>
@@ -147,6 +198,7 @@ export function Explore() {
                   {!ranked.length && <li className="py-4 text-sm text-[var(--bl-ink-2)]">No county data for this selection.</li>}
                 </ul>
               </Panel>
+              )}
             </motion.aside>
           ) : (
             <motion.aside key="all" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: 0.2 }} className="lg:min-h-0 lg:overflow-y-auto">

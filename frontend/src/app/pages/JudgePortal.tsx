@@ -75,12 +75,11 @@ export function JudgePortal({ onSession }: { onSession: (me: Me | null) => void 
       <div className="hidden md:block">
         <h1 className="text-3xl font-bold tracking-tight text-[var(--bl-navy)]">For judges</h1>
         <p className="mt-3 text-[var(--bl-ink-2)]">
-          See your bail decisions next to other judges in your state, charge by charge, with the cases behind every number. It is for your own
-          professional review. Anyone can see the same public records in Judges; your account adds nothing to them.
+          A private view of your bail decisions for professional review.
         </p>
         <ul className="mt-6 space-y-3 text-sm text-[var(--bl-ink-2)]">
-          <li className="flex gap-2"><ShieldCheck className="mt-0.5 size-4 shrink-0 text-[var(--bl-green-dark)]" aria-hidden />Accounts are for court email addresses only and are approved by the BailLens team.</li>
-          <li className="flex gap-2"><KeyRound className="mt-0.5 size-4 shrink-0 text-[var(--bl-green-dark)]" aria-hidden />Every sign-in needs your password and a code from an authenticator app.</li>
+          <li className="flex gap-2"><ShieldCheck className="mt-0.5 size-4 shrink-0 text-[var(--bl-green-dark)]" aria-hidden />Court email required. Accounts are reviewed before activation.</li>
+          <li className="flex gap-2"><KeyRound className="mt-0.5 size-4 shrink-0 text-[var(--bl-green-dark)]" aria-hidden />Sign-in requires a password and an authenticator app.</li>
         </ul>
       </div>
       <Panel className="p-6">

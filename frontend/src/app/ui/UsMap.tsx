@@ -6,7 +6,8 @@ type Feature = { id: string; name: string; d: string; abbr?: string };
 type MapFile = { viewBox: string; features: Feature[] };
 type Box = [number, number, number, number]; // x, y, w, h
 
-export type AreaValue = { median: number | null; cases: number };
+// cases: every case in the area; withBail: cases where bail was set (what the median is taken over)
+export type AreaValue = { median: number | null; cases: number; withBail?: number };
 
 type Props = {
   stateValues: Record<string, AreaValue>; // by state abbreviation
@@ -15,6 +16,8 @@ type Props = {
   countyValues?: Record<string, AreaValue>; // by county name, for the selected state
   highlightedCounty?: string | null;
   onHoverCounty?: (name: string | null) => void;
+  selectedCounty?: string | null;
+  onSelectCounty?: (name: string | null) => void;
   minCases?: number;
 };
 
@@ -73,7 +76,7 @@ function useAnimatedBox(target: Box, instant: boolean): Box {
   return box;
 }
 
-export function UsMap({ stateValues, selectedState, onSelectState, countyValues, highlightedCounty, onHoverCounty, minCases = 10 }: Props) {
+export function UsMap({ stateValues, selectedState, onSelectState, countyValues, highlightedCounty, onHoverCounty, selectedCounty, onSelectCounty, minCases = 10 }: Props) {
   const reduce = useReducedMotion() ?? false;
   const [us, setUs] = useState<MapFile | null>(null);
   const [counties, setCounties] = useState<{ abbr: string; file: MapFile } | null>(null);
@@ -201,17 +204,19 @@ export function UsMap({ stateValues, selectedState, onSelectState, countyValues,
           >
             {countyFile.features.map((f) => {
               const v = countyValues?.[countyKey(f.name)];
-              const enough = v && v.cases >= minCases;
-              const lit = highlightedCounty && countyKey(highlightedCounty) === countyKey(f.name);
+              const enough = v && v.median !== null && (v.withBail ?? v.cases) >= minCases;
+              const picked = selectedCounty && countyKey(selectedCounty) === countyKey(f.name);
+              const lit = picked || (highlightedCounty && countyKey(highlightedCounty) === countyKey(f.name));
               return (
                 <path
                   key={f.id}
                   d={f.d}
                   fill={enough ? bailColor(v!.median) : NO_DATA}
                   stroke={lit ? "#c89460" : "#ffffff"}
-                  strokeWidth={lit ? 3 : 1}
+                  strokeWidth={picked ? 3.5 : lit ? 2.5 : 1}
                   vectorEffect="non-scaling-stroke"
-                  className="transition-[stroke] duration-150"
+                  className="cursor-pointer transition-[stroke] duration-150"
+                  onClick={(e) => { e.stopPropagation(); onSelectCounty?.(picked ? null : f.name); }}
                   onMouseMove={(e) => {
                     setTip({ ...place(e), title: `${f.name} County`, value: v ?? null });
                     onHoverCounty?.(f.name);
@@ -233,9 +238,12 @@ export function UsMap({ stateValues, selectedState, onSelectState, countyValues,
           {tip.value && tip.value.cases > 0 ? (
             <>
               <p className="mt-0.5 text-xs text-[#e1e9f6]">
-                {tip.value.cases >= minCases && tip.value.median !== null ? `Median bail ${shortMoney(tip.value.median)}` : "Too few cases for a median"}
+                {tip.value.median !== null && (tip.value.withBail ?? tip.value.cases) >= minCases ? `Median bail ${shortMoney(tip.value.median)}` : "Too few bail amounts for a median"}
               </p>
-              <p className="text-xs text-[#e1e9f6]">{tip.value.cases.toLocaleString()} cases</p>
+              <p className="text-xs text-[#e1e9f6]">
+                {tip.value.cases.toLocaleString()} cases{tip.value.withBail !== undefined ? `, bail set in ${tip.value.withBail.toLocaleString()}` : ""}
+              </p>
+              {onSelectCounty && selectedState && <p className="mt-1 text-[11px] text-[#c5d4ec]">Click for details</p>}
             </>
           ) : (
             <p className="mt-0.5 text-xs text-[#e1e9f6]">No data yet</p>

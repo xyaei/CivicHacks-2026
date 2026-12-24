@@ -34,7 +34,7 @@ function Wordmark() {
   return (
     <a href={href({ page: "explore" })} className="flex items-center gap-2 text-white" aria-label="BailLens home">
       <img src="/logo.webp" alt="" className="size-9 drop-shadow-[0_2px_4px_rgba(0,0,0,.25)]" width={36} height={36} />
-      <span className="text-lg font-extrabold tracking-tight">BailLens</span>
+      <span className="font-[family-name:var(--bl-serif)] text-xl font-semibold tracking-tight">BailLens</span>
     </a>
   );
 }
@@ -55,7 +55,7 @@ export default function App() {
 
   return (
     <div className="min-h-screen">
-      <header data-intro-header className="sticky top-0 z-30 bg-[linear-gradient(100deg,#3d5684,#2e3c5a_55%,#283550)] shadow-[0_1px_0_rgba(255,255,255,.08),0_6px_18px_rgba(46,60,90,.18)]">
+      <header data-intro-header className="sticky top-0 z-30 bg-[image:var(--bl-header)] shadow-[0_1px_0_rgba(255,255,255,.06),0_6px_18px_rgba(15,22,41,.25)]">
         <div className="mx-auto flex h-16 max-w-[1400px] items-center gap-6 px-4 md:px-8">
           <Wordmark />
           <nav className="flex h-full items-stretch" aria-label="Main">
@@ -89,12 +89,6 @@ export default function App() {
         )}
       </main>
 
-      <footer className={`border-t border-[var(--bl-line)] bg-white ${route.page === "explore" ? "lg:hidden" : ""}`}>
-        <div className="mx-auto flex max-w-[1400px] flex-wrap justify-between gap-4 px-4 py-6 text-sm text-[var(--bl-ink-2)] md:px-8">
-          <p>BailLens shows public court records. Defendant names are never shown.</p>
-          <a href="https://github.com/xyaei/CivicHacks-2026" className="text-[var(--bl-blue)] hover:underline">Source code</a>
-        </div>
-      </footer>
 
       {intro && (
         <Intro

@@ -33,10 +33,10 @@ export function Verify({ recordId }: { recordId?: string }) {
   return (
     <div className="mx-auto max-w-[1100px] px-4 pb-16 md:px-8">
       <div className="pb-6 pt-8">
-        <h1 className="text-3xl font-bold tracking-tight text-[var(--bl-navy)] md:text-4xl">Check a record yourself</h1>
+        <h1 className="text-3xl font-bold tracking-tight text-[var(--bl-navy)] md:text-4xl">Verify a record</h1>
         <p className="mt-2 max-w-2xl text-[var(--bl-ink-2)]">
-          Every record is fingerprinted and the fingerprint is written to the Solana blockchain. If anyone changes a record later, including us, it
-          stops matching. You don't have to trust BailLens: the blockchain is the source of truth.
+          Each record's fingerprint is stored on the Solana blockchain. Enter a record ID to confirm the record has not changed since it was
+          published.
         </p>
       </div>
 
@@ -138,6 +138,12 @@ function Trace({ result }: { result: VerifyRecordResult }) {
           <ExplorerButton tx={result.transaction} label="See it on Solana Explorer" />
           {result.certified_at && <p className="text-sm text-[var(--bl-ink-2)]">Certified {shortDate(result.certified_at)}</p>}
         </div>
+      )}
+      {result.transaction && result.mode === "merkle" && (
+        <p className="mt-3 max-w-2xl text-xs text-[var(--bl-ink-2)]">
+          On Solana Explorer, open <span className="font-medium text-[var(--bl-ink)]">Baillens: Log Record</span>. Its Record Id is the batch
+          ({result.batch_id ?? "B…"}) and its Record Hash is the batch fingerprint shown above.
+        </p>
       )}
     </div>
   );
