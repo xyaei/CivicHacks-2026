@@ -203,9 +203,9 @@ export class IntroWorld {
   private beam!: THREE.Mesh;
   holo: THREE.Mesh[] = [];
   private holoGlow: THREE.Mesh[] = [];
-  private holoBase = 0.9;
-  private loops: { m: THREE.Object3D; speed: number }[] = [];
+  private holoBase = 1;
   private clouds: THREE.Sprite[] = [];
+  private lightWall!: THREE.Mesh;
   private hand = new THREE.Group();
   private handTip = new THREE.Object3D();
   private handIndex: THREE.Object3D[] = [];
@@ -488,16 +488,19 @@ export class IntroWorld {
     });
   }
 
-  // ...and drops back out of view as you straighten up.
+  // ...and drops back out of view as you straighten up and turn left to the graphs.
   async retract() {
     const target = this.buttonPoint().add(V(0, 0.065, 0));
     const p = this.pose, at = p.pos.clone(), yaw = p.yaw, pitch = p.pitch;
-    await this.run(0.55, (t) => {
-      const e = smooth(0, 1, t);
-      p.pos.lerpVectors(at, this.lean.from, e * 0.6);
-      p.yaw = lerp(yaw, this.lean.yaw, e * 0.6);
-      p.pitch = lerp(pitch, this.lean.pitch, e * 0.6);
-      this.placeHand(target.clone().lerp(this.handStart(target), t * t), target, 0);
+    const stand = this.lean.from.clone().add(V(-0.25, 0, 0.35));
+    const graphs = this.aimAngles(V(0, FLOOR + 2.9, -1.6), stand);
+    await this.run(1.0, (t) => {
+      const e = t < 0.5 ? 2 * t * t : 1 - (-2 * t + 2) ** 2 / 2;
+      p.pos.lerpVectors(at, stand, e);
+      p.yaw = lerp(yaw, graphs.yaw, e);
+      p.pitch = lerp(pitch, graphs.pitch, e);
+      if (this.hand.visible) this.placeHand(target.clone().lerp(this.handStart(target), Math.min(1, t * 2.2) ** 2), target, 0);
+      if (t > 0.5) this.hand.visible = false;
     });
     this.hand.visible = false;
   }
@@ -565,6 +568,26 @@ export class IntroWorld {
     const fill = new THREE.PointLight(0xfff2e0, 16, 24, 1.5); fill.position.set(0, FLOOR + 5.5, 3); s.add(fill);
     const back = new THREE.PointLight(0xe8eeff, 10, 14, 1.6); back.position.set(0, FLOOR + 4.5, -6.5); s.add(back);
 
+    // a ring of light rising round the edge of the blue floor: a glowing rim and a wall of soft beams
+    const MED = V(0, FLOOR + 0.012, -0.75), MED_R = 3.72;
+    const rim = new THREE.Mesh(new THREE.RingGeometry(MED_R - 0.07, MED_R + 0.03, 128), new THREE.MeshBasicMaterial({ color: 0x8cc4ff, transparent: true, opacity: 0.95, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false, side: THREE.DoubleSide }));
+    rim.rotation.x = -Math.PI / 2; rim.position.copy(MED); s.add(rim);
+    const bc = document.createElement("canvas"); bc.width = 1024; bc.height = 256;
+    const bg = bc.getContext("2d")!;
+    for (let i = 0; i < 1024; i += 2) {
+      const beam = Math.max(0, Math.sin(i * 0.11) * 0.5 + Math.sin(i * 0.037 + 1.3) * 0.5);
+      const a = 0.12 + 0.88 * beam ** 3;
+      const gr = bg.createLinearGradient(0, 256, 0, 0);
+      gr.addColorStop(0, `rgba(150,205,255,${a})`); gr.addColorStop(0.35, `rgba(110,170,255,${a * 0.55})`); gr.addColorStop(1, "rgba(90,150,255,0)");
+      bg.fillStyle = gr; bg.fillRect(i, 0, 2, 256);
+    }
+    const beamTex = new THREE.CanvasTexture(bc); beamTex.wrapS = THREE.RepeatWrapping; beamTex.repeat.set(3, 1);
+    this.lightWall = new THREE.Mesh(
+      new THREE.CylinderGeometry(MED_R, MED_R, 2.6, 160, 1, true),
+      new THREE.MeshBasicMaterial({ map: beamTex, transparent: true, opacity: 0.85, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false, side: THREE.DoubleSide }),
+    );
+    this.lightWall.position.set(MED.x, FLOOR + 1.3, MED.z); s.add(this.lightWall);
+
     // the projector on the floor and its beam, under the holograms
     const ringMat = (o: number) => new THREE.MeshBasicMaterial({ color: 0x8fb2ff, transparent: true, opacity: o, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false, side: THREE.DoubleSide });
     for (const [r, w, o] of [[1.5, 0.05, 0.7], [1.1, 0.03, 0.55], [0.7, 0.06, 0.8], [2.1, 0.02, 0.35]] as const) {
@@ -585,7 +608,7 @@ export class IntroWorld {
     const panel = (w: number, h: number, paint: (g: CanvasRenderingContext2D, W: number, H: number) => void) =>
       canvasTex(Math.round(w * 400), Math.round(h * 400), (g) => {
         const W = g.canvas.width, H = g.canvas.height;
-        g.fillStyle = "rgba(12,30,86,.78)"; g.fillRect(0, 0, W, H);
+        g.fillStyle = "rgba(12,30,86,.97)"; g.fillRect(0, 0, W, H);
         g.strokeStyle = "rgba(150,205,255,1)"; g.lineWidth = 8; g.strokeRect(3, 3, W - 6, H - 6);
         g.fillStyle = "rgba(220,232,255,.9)"; g.fillRect(28, 26, W * 0.28, 10);
         paint(g, W, H);
@@ -613,23 +636,10 @@ export class IntroWorld {
     for (const [w, h, x, y, z, ry, paint] of specs) {
       const m = new THREE.Mesh(new THREE.PlaneGeometry(w, h), new THREE.MeshBasicMaterial({ map: panel(w, h, paint), transparent: true, opacity: this.holoBase, depthWrite: false, side: THREE.DoubleSide, toneMapped: false }));
       m.position.set(x, y, z); m.rotation.y = ry;
+      m.renderOrder = 10; // drawn after the window glass behind it, so the glass never shows on top
       const gl = new THREE.Mesh(new THREE.PlaneGeometry(w * 1.5, h * 1.6), new THREE.MeshBasicMaterial({ map: glow, transparent: true, opacity: 0.4, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false }));
-      gl.position.set(0, 0, -0.05); m.add(gl);
+      gl.position.set(0, 0, -0.05); gl.renderOrder = 9; m.add(gl);
       this.scene.add(m); this.holo.push(m); this.holoGlow.push(gl);
-      // two blue loops circling each main graph, each with a bright point running round it
-      if (this.holo.length <= 3) {
-        const r = Math.max(w, h) * 0.66;
-        [[1.22, 0.25, 0.5], [1.38, -0.55, -0.38]].forEach(([tx, ty, speed], k) => {
-          const tilt = new THREE.Group(); tilt.rotation.set(tx, ty, 0); tilt.scale.set(1, (h / w) * 0.9 + 0.35, 1); m.add(tilt);
-          const spin = new THREE.Group(); tilt.add(spin);
-          const loop = new THREE.Mesh(new THREE.TorusGeometry(r, 0.011, 6, 120), new THREE.MeshBasicMaterial({ color: 0x2f7cff, transparent: true, opacity: 0.9, blending: THREE.NormalBlending, depthWrite: false, toneMapped: false }));
-          spin.add(loop);
-          const spark = new THREE.Mesh(new THREE.SphereGeometry(0.035, 12, 8), new THREE.MeshBasicMaterial({ color: 0xd8ecff, toneMapped: false }));
-          spark.position.set(r, 0, 0); spin.add(spark);
-          spin.rotation.z = k * 2.1 + this.holo.length;
-          this.loops.push({ m: spin, speed });
-        });
-      }
     }
   }
 
@@ -683,7 +693,7 @@ export class IntroWorld {
     c.rotation.set(p.pitch - this.look.sy * 0.09 * lw, p.yaw - this.look.sx * 0.16 * lw, p.roll);
     // gentle life in the hall
     this.rings.forEach((r, i) => (r.rotation.z = time * (i % 2 ? -0.25 : 0.35)));
-    this.loops.forEach((l) => (l.m.rotation.z += l.speed * 0.016));
+    if (this.lightWall) { this.lightWall.rotation.y = time * 0.12; (this.lightWall.material as THREE.MeshBasicMaterial).opacity = 0.72 + 0.13 * Math.sin(time * 1.7); }
     this.clouds.forEach((c, i) => (c.position.x += 0.012 + (i % 3) * 0.004));
     this.holo.forEach((h, i) => (h.position.y += Math.sin(time * 1.3 + i) * 0.0009));
     (this.motes.geometry.attributes.position as THREE.BufferAttribute).array.forEach((_, i, a) => {
@@ -792,12 +802,14 @@ export class IntroWorld {
       const k = t < 0.5 ? 2 * t * t : 1 - (-2 * t + 2) ** 2 / 2;
       this.doorL.rotation.y = 2.35 * k;
       this.doorR.rotation.y = -2.35 * k;
+      // the light shines out as the doors part, then settles away so it is not in your way
+      const glow = smooth(0, 0.35, t) * (1 - smooth(0.55, 1, t));
       this.spill.forEach((m) => {
-        if (m.material instanceof THREE.ShaderMaterial) m.material.uniforms.strength.value = smooth(0, 0.7, t);
-        else (m.material as THREE.MeshBasicMaterial).opacity = 0.8 * smooth(0.1, 0.8, t);
+        if (m.material instanceof THREE.ShaderMaterial) m.material.uniforms.strength.value = glow;
+        else (m.material as THREE.MeshBasicMaterial).opacity = 0.8 * glow;
       });
-      (this.motes.material as THREE.PointsMaterial).opacity = 0.8 * smooth(0.2, 0.9, t);
-      this.doorLight.intensity = 60 * smooth(0, 0.8, t);
+      (this.motes.material as THREE.PointsMaterial).opacity = 0.8 * glow;
+      this.doorLight.intensity = 60 * glow;
       seam.opacity = 1 - smooth(0.2, 1, t);
     });
   }
@@ -806,19 +818,12 @@ export class IntroWorld {
   async enter() {
     const target = V(3.3, FLOOR + 1.9, -1.6); // the stand ahead and to the right, the holograms on the left
     const final = V(KIOSK.x - 0.75, FLOOR + EYE, KIOSK.z + 1.15); // a step back from the stand; you lean in to press
-    const fade = this.run(1.4, (t) => {
-      this.spill.forEach((m) => {
-        if (m.material instanceof THREE.ShaderMaterial) m.material.uniforms.strength.value = 1 - smooth(0.4, 1, t);
-        else (m.material as THREE.MeshBasicMaterial).opacity = 0.8 * (1 - smooth(0.4, 1, t));
-      });
-    });
     const y = (z: number) => (z > DOOR_Z ? LAND : FLOOR) + EYE;
     const path: [number, number][] = [[0, 10.4], [0, 9.6], [0.25, 8.9], [0.8, 8.25], [1.4, 7.6]];
     const pts = [...path.map(([x, z]) => V(x, y(z), z)), final];
     const ahead = V(0, FLOOR + 2.6, -4);
     const looks = pts.map((_, i) => (i < 3 ? ahead : target));
     await this.walk(pts.map((p, i) => ({ to: p, dur: i === pts.length - 1 ? 0.6 : i < 3 ? 0.36 : 0.42, look: looks[i], pitch: 0 })));
-    await fade;
   }
 
   // The hand lands on the touch panel: it lights up, the projector flares, the holograms sharpen.

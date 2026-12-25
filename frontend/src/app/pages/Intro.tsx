@@ -92,10 +92,9 @@ export function Intro({ onDone }: { onDone: () => void }) {
     animate("[data-hand]", { y: vp.h * 0.9, rotate: 18, opacity: 0 }, { duration: 0.7, ease: "easeIn" });
 
     await w.climb();
-    animate("[data-exposure]", { opacity: [0, 0.25] }, { duration: 1.6, ease: "easeOut" });
+    // a short burst of light as the doors swing open, gone before you walk in
+    animate("[data-exposure]", { opacity: [0, 0.45, 0] }, { duration: 1.3, times: [0, 0.4, 1], ease: "easeInOut" });
     await w.openDoors();
-    // walking through the light into the hall
-    animate("[data-exposure]", { opacity: [0.25, 0.95, 0.95, 0] }, { duration: 2.1, times: [0, 0.22, 0.38, 1], ease: "easeInOut" });
     await w.enter();
     setPhase("inside");
 
