@@ -198,6 +198,8 @@ export class IntroWorld {
   private doorLight!: THREE.SpotLight;
   private buttonMats: THREE.MeshStandardMaterial[] = [];
   private buttonBase: number[] = [];
+  private buttonMeshes: THREE.Mesh[] = [];
+  private buttonRest: number[] = [];
   private button = new THREE.Object3D();
   private rings: THREE.Mesh[] = [];
   private beam!: THREE.Mesh;
@@ -271,6 +273,7 @@ export class IntroWorld {
         const own = mat.clone();
         m.material = own;
         this.buttonMats.push(own);
+        this.buttonMeshes.push(m);
         this.buttonBase.push(own.emissiveIntensity);
       }
     });
@@ -279,6 +282,7 @@ export class IntroWorld {
     this.doorR = find("Door_R_Hinge") ?? this.doorR;
     this.button = find("Touch button glowing concentric disc") ?? this.button;
     this.scene.add(root);
+    this.buttonRest = this.buttonMeshes.map((m) => m.position.y);
     // compile shaders now, so the walk does not stutter the first time something comes into view
     this.renderer.compile(this.scene, this.camera);
   }
@@ -392,13 +396,13 @@ export class IntroWorld {
     this.scene.add(h);
   }
 
-  // A realistic right hand (WebXR generic hand, MIT licence). Its fingers point down -y with the palm to +x;
+  // A realistic right hand (WebXR generic hand, MIT licence). Its fingers point down -y with the palm to -x;
   // turn it so the fingers point along -z with the palm down, the wrist at the group's origin.
   private async loadHand() {
     const loader = new GLTFLoader();
     const g = await loader.loadAsync("/intro3d/hand-right.glb");
     const model = g.scene;
-    const turn = new THREE.Matrix4().makeBasis(V(0, -1, 0), V(0, 0, 1), V(-1, 0, 0)); // model +x (the palm) faces down
+    const turn = new THREE.Matrix4().makeBasis(V(0, 1, 0), V(0, 0, 1), V(1, 0, 0)); // model -x (the palm) faces down
     model.quaternion.setFromRotationMatrix(turn);
     model.updateMatrixWorld(true);
     const wrist = new THREE.Vector3();
@@ -426,7 +430,9 @@ export class IntroWorld {
     }
     this.hand.add(model);
     // press with the pads of the middle fingers
-    model.getObjectByName("middle-finger-phalanx-intermediate")?.add(this.handTip);
+    // press with the tip of the middle finger, its pad just under the bone's end
+    this.handTip.position.set(0, 0, 0);
+    model.getObjectByName("middle-finger-tip")?.add(this.handTip);
   }
 
   // Put the hand so its fingertip is on `tip`, the arm coming from low and to the right of your view.
@@ -436,7 +442,7 @@ export class IntroWorld {
     const right = new THREE.Vector3().setFromMatrixColumn(cam.matrixWorld, 0);
     const shoulder = cam.position.clone().addScaledVector(right, 0.52).add(V(0, -0.36, 0)); // from the right, so the hand is seen side-on
     const dir = aimAt.clone().sub(shoulder);
-    dir.y *= 0.35 + 0.4 * curl; // keep the hand nearly level so the fingers rest on the button
+    dir.y *= 0.75; // fingers angled down onto the button, palm facing down
     dir.normalize();
     const m = new THREE.Matrix4().lookAt(new THREE.Vector3(), dir, V(0, 1, 0));
     const q = new THREE.Quaternion().setFromRotationMatrix(m);
@@ -449,8 +455,13 @@ export class IntroWorld {
     this.hand.position.copy(tip).sub(tipNow);
   }
 
+  // The middle of the button's raised top, where the fingertip lands.
   private buttonPoint() {
-    const v = new THREE.Vector3(); this.button.getWorldPosition(v); return v;
+    if (!this.buttonMeshes.length) { const v = new THREE.Vector3(); this.button.getWorldPosition(v); return v; }
+    const box = new THREE.Box3();
+    this.buttonMeshes.forEach((m) => box.expandByObject(m));
+    const c = box.getCenter(new THREE.Vector3());
+    return V(c.x, box.max.y + 0.006, c.z);
   }
   private handStart(target: THREE.Vector3) {
     const cam = this.camera;
@@ -462,7 +473,7 @@ export class IntroWorld {
   // You lean in toward the stand and your hand comes up from below the view onto the button.
   private lean = { from: new THREE.Vector3(), yaw: 0, pitch: 0 };
   async reach() {
-    const target = this.buttonPoint().add(V(0, 0.065, 0));
+    const target = this.buttonPoint();
     const p = this.pose;
     this.lean = { from: p.pos.clone(), yaw: p.yaw, pitch: p.pitch };
     const toward = target.clone().sub(p.pos).setY(0).normalize();
@@ -481,7 +492,7 @@ export class IntroWorld {
 
   // ...and drops back out of view as you straighten up and turn left to the graphs.
   async retract() {
-    const target = this.buttonPoint().add(V(0, 0.065, 0));
+    const target = this.buttonPoint();
     const p = this.pose, at = p.pos.clone(), yaw = p.yaw, pitch = p.pitch;
     const stand = this.lean.from.clone().add(V(-0.25, 0, 0.35));
     const graphs = this.aimAngles(V(0, FLOOR + 2.9, -1.6), stand);
@@ -905,10 +916,12 @@ export class IntroWorld {
   // The hand lands on the touch panel: it lights up, the projector flares, the holograms sharpen.
   async press() {
     const beam = this.beam.material as THREE.MeshBasicMaterial;
-    const target = this.buttonPoint().add(V(0, 0.065, 0));
+    const target = this.buttonPoint();
     await this.run(0.7, (t) => {
-      const push = bump(t, 0.18, 0.1);
-      if (this.hand.visible) this.placeHand(target.clone().add(V(0, -0.014 * push, 0)), target, push);
+      // the finger pushes the button down about 1.5 cm and lets it come back up
+      const push = bump(t, 0.2, 0.12);
+      if (this.hand.visible) this.placeHand(target.clone().add(V(0, -0.016 * push, 0)), target, push);
+      this.buttonMeshes.forEach((m, i) => (m.position.y = this.buttonRest[i] - 0.012 * push));
       this.buttonMats.forEach((m, i) => (m.emissiveIntensity = this.buttonBase[i] * (1 + 3 * bump(t, 0.25, 0.25))));
       beam.opacity = 0.22 + 0.5 * bump(t, 0.35, 0.3) + 0.08 * t;
       this.rings.forEach((r) => r.scale.setScalar(1 + 0.12 * bump(t, 0.3, 0.25)));
