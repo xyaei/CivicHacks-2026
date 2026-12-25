@@ -11,7 +11,7 @@ client = TestClient(app)
 def test_public_data_can_be_kept_by_the_cdn():
     r = client.get("/api/analytics/categories")
     assert r.status_code == 200
-    assert "s-maxage=900" in r.headers["cache-control"]
+    assert "s-maxage=3600" in r.headers["cache-control"]
 
 
 def test_certification_feed_is_kept_only_briefly(monkeypatch):

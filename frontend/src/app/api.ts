@@ -1,7 +1,24 @@
 const API_BASE =
   (typeof import.meta !== "undefined" && (import.meta as any).env?.VITE_API_URL) || "/api";
 
+// Public reads are kept for a few minutes, so going back to a state or page is instant and two
+// parts of the page asking for the same thing share one request.
+const memo = new Map<string, { at: number; p: Promise<any> }>();
+const MEMO_MS = 5 * 60 * 1000;
+
 async function request(path: string, opts?: RequestInit) {
+  if (!opts && path.startsWith("/analytics/")) {
+    const hit = memo.get(path);
+    if (hit && Date.now() - hit.at < MEMO_MS) return hit.p;
+    const p = load(path);
+    memo.set(path, { at: Date.now(), p });
+    p.catch(() => memo.delete(path));
+    return p;
+  }
+  return load(path, opts);
+}
+
+async function load(path: string, opts?: RequestInit) {
   const res = await fetch(`${API_BASE}${path}`, opts);
   if (!res.ok) {
     const text = await res.text();
@@ -363,4 +380,24 @@ export interface JudgeProfileInfo {
 
 export async function fetchJudgeProfile(judge: string, state: string): Promise<JudgeProfileInfo> {
   return request(`/analytics/judge-profile?judge=${encodeURIComponent(judge)}&state=${encodeURIComponent(state)}`);
+}
+
+/** Fetch what a visitor is likely to open next (each state's figures and map, and its judges)
+ *  in the background, a few at a time, so clicking a state or the Judges tab shows data at once. */
+export function prefetchStates(states: string[]) {
+  const jobs: (() => Promise<unknown>)[] = [];
+  for (const st of states) {
+    jobs.push(() => fetchSummary("all", st), () => fetchHeatmap("all", st), () => fetchJudges(st, "all"));
+  }
+  let running = 0;
+  const next = () => {
+    while (running < 2 && jobs.length) {
+      const job = jobs.shift()!;
+      running++;
+      job().catch(() => undefined).finally(() => { running--; next(); });
+    }
+  };
+  const start = () => next();
+  const idle = (window as unknown as { requestIdleCallback?: (cb: () => void) => void }).requestIdleCallback;
+  if (idle) idle(start); else setTimeout(start, 300);
 }

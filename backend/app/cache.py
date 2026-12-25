@@ -61,7 +61,7 @@ class CacheHeaders:
         value = (
             b"public, max-age=0, s-maxage=60, stale-while-revalidate=600"
             if path.startswith(_SHORT)
-            else b"public, max-age=60, s-maxage=900, stale-while-revalidate=86400"
+            else b"public, max-age=300, s-maxage=3600, stale-while-revalidate=604800"
         )
 
         async def send_with_header(message: Message):

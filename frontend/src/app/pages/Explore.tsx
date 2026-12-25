@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
-import { fetchCategories, fetchCountyDetail, fetchHeatmap, fetchStatesOverview, fetchSummary, type AreaMedian, type CountyDetail, type StateSummary, type Summary } from "../api";
+import { fetchCategories, fetchCountyDetail, fetchHeatmap, fetchStatesOverview, fetchSummary, prefetchStates, type AreaMedian, type CountyDetail, type StateSummary, type Summary } from "../api";
 import { CountyPanel } from "../ui/CountyPanel";
 import { Panel } from "../ui/bits";
 import { UsMap, countyKey, type AreaValue } from "../ui/UsMap";
@@ -43,7 +43,10 @@ export function Explore() {
   }, []);
   useEffect(() => {
     fetchStatesOverview(dateRange)
-      .then((o) => { setStates(o.states); setCertified(o.certified); })
+      .then((o) => {
+        setStates(o.states); setCertified(o.certified);
+        if (dateRange === "all") prefetchStates(o.states.filter((x) => x.total_cases > 0).map((x) => x.state));
+      })
       .catch(() => setStates([]));
   }, [dateRange]);
   useEffect(() => {

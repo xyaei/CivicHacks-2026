@@ -204,6 +204,7 @@ export class IntroWorld {
   holo: THREE.Mesh[] = [];
   private holoGlow: THREE.Mesh[] = [];
   private holoBase = 0.9;
+  private loops: { m: THREE.Object3D; speed: number }[] = [];
   private hand = new THREE.Group();
   private handTip = new THREE.Object3D();
   private handIndex: THREE.Object3D[] = [];
@@ -216,7 +217,7 @@ export class IntroWorld {
     this.renderer.toneMappingExposure = 1.0;
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
-    this.camera = new THREE.PerspectiveCamera(58, 1, 0.05, 220);
+    this.camera = new THREE.PerspectiveCamera(64, 1, 0.05, 220);
     this.camera.rotation.order = "YXZ";
     this.lensRT = new THREE.WebGLRenderTarget(256, 256, { samples: 4 });
     this.lensRT.texture.colorSpace = THREE.SRGBColorSpace;
@@ -340,9 +341,9 @@ export class IntroWorld {
   // ---------- your right hand, as a 3D model ----------
   // Palm down, pointing along -z, with the index finger out. The group's origin is the wrist.
   private buildHand() {
-    const skin = new THREE.MeshPhysicalMaterial({ color: 0xe6b394, roughness: 0.52, sheen: 0.6, sheenColor: new THREE.Color(0xffc9b0), sheenRoughness: 0.6 });
-    const nail = new THREE.MeshStandardMaterial({ color: 0xf2cdbd, roughness: 0.3 });
-    const suit = new THREE.MeshStandardMaterial({ color: 0x1a2236, roughness: 0.82 });
+    const skin = new THREE.MeshPhysicalMaterial({ color: 0xd49a72, roughness: 0.52, sheen: 0.6, sheenColor: new THREE.Color(0xf2b48c), sheenRoughness: 0.6 });
+    const nail = new THREE.MeshStandardMaterial({ color: 0xe9bfa6, roughness: 0.3 });
+    const suit = new THREE.MeshStandardMaterial({ color: 0x5e4c49, roughness: 0.86 }); // the brown coat from the opening
     const shirt = new THREE.MeshStandardMaterial({ color: 0xf4f1ea, roughness: 0.7 });
     const brass = new THREE.MeshStandardMaterial({ color: 0xc8a35a, metalness: 0.9, roughness: 0.3 });
     const h = this.hand;
@@ -350,7 +351,10 @@ export class IntroWorld {
     // sleeve, cuff and cufflink, wrist
     const sleeve = new THREE.Mesh(along(new THREE.CylinderGeometry(0.047, 0.056, 0.6, 28), 0.6), suit); sleeve.rotation.y = Math.PI; sleeve.position.z = 0.045; h.add(sleeve);
     const cuff = new THREE.Mesh(along(new THREE.CylinderGeometry(0.037, 0.039, 0.035, 28), 0.035), shirt); cuff.rotation.y = Math.PI; cuff.position.z = 0.012; h.add(cuff);
-    const link = new THREE.Mesh(new THREE.CylinderGeometry(0.006, 0.006, 0.004, 16), brass); link.rotation.z = Math.PI / 2; link.position.set(-0.038, 0, 0.03); h.add(link);
+    // the coat's cuff strap and its square brass buckle
+    const strapMat = new THREE.MeshStandardMaterial({ color: 0x4d3e3c, roughness: 0.8 });
+    const strap = new THREE.Mesh(along(new THREE.CylinderGeometry(0.0545, 0.0545, 0.034, 28), 0.034), strapMat); strap.rotation.y = Math.PI; strap.position.z = 0.075; h.add(strap);
+    const buckle = new THREE.Mesh(new THREE.TorusGeometry(0.013, 0.0024, 6, 4), brass); buckle.rotation.set(Math.PI / 2, Math.PI / 4, 0); buckle.position.set(0, 0.056, 0.092); h.add(buckle);
     const wrist = new THREE.Mesh(along(new THREE.CapsuleGeometry(0.026, 0.03, 6, 16), 0.05), skin); wrist.scale.set(1.25, 0.8, 1); wrist.position.z = 0.012; h.add(wrist);
     // palm: a rounded slab, a little domed on the back
     const palm = new THREE.Mesh(new RoundedBoxGeometry(0.084, 0.03, 0.095, 4, 0.013), skin); palm.position.set(0, 0, -0.055); h.add(palm);
@@ -567,6 +571,20 @@ export class IntroWorld {
       const gl = new THREE.Mesh(new THREE.PlaneGeometry(w * 1.5, h * 1.6), new THREE.MeshBasicMaterial({ map: glow, transparent: true, opacity: 0.4, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false }));
       gl.position.set(0, 0, -0.05); m.add(gl);
       this.scene.add(m); this.holo.push(m); this.holoGlow.push(gl);
+      // two blue loops circling each main graph, each with a bright point running round it
+      if (this.holo.length <= 3) {
+        const r = Math.max(w, h) * 0.66;
+        [[1.22, 0.25, 0.5], [1.38, -0.55, -0.38]].forEach(([tx, ty, speed], k) => {
+          const tilt = new THREE.Group(); tilt.rotation.set(tx, ty, 0); tilt.scale.set(1, (h / w) * 0.9 + 0.35, 1); m.add(tilt);
+          const spin = new THREE.Group(); tilt.add(spin);
+          const loop = new THREE.Mesh(new THREE.TorusGeometry(r, 0.011, 6, 120), new THREE.MeshBasicMaterial({ color: 0x2f7cff, transparent: true, opacity: 0.9, blending: THREE.NormalBlending, depthWrite: false, toneMapped: false }));
+          spin.add(loop);
+          const spark = new THREE.Mesh(new THREE.SphereGeometry(0.035, 12, 8), new THREE.MeshBasicMaterial({ color: 0xd8ecff, toneMapped: false }));
+          spark.position.set(r, 0, 0); spin.add(spark);
+          spin.rotation.z = k * 2.1 + this.holo.length;
+          this.loops.push({ m: spin, speed });
+        });
+      }
     }
   }
 
@@ -576,7 +594,7 @@ export class IntroWorld {
     this.renderer.setSize(w, h, false);
     this.camera.aspect = w / h;
     // keep the building in view on tall phone screens too
-    this.camera.fov = w / h < 1 ? 74 : 58;
+    this.camera.fov = w / h < 1 ? 81 : 64;
     this.camera.updateProjectionMatrix();
     this.overlayCam.right = w; this.overlayCam.top = h; this.overlayCam.updateProjectionMatrix();
   }
@@ -620,6 +638,7 @@ export class IntroWorld {
     c.rotation.set(p.pitch - this.look.sy * 0.09 * lw, p.yaw - this.look.sx * 0.16 * lw, p.roll);
     // gentle life in the hall
     this.rings.forEach((r, i) => (r.rotation.z = time * (i % 2 ? -0.25 : 0.35)));
+    this.loops.forEach((l) => (l.m.rotation.z += l.speed * 0.016));
     this.holo.forEach((h, i) => (h.position.y += Math.sin(time * 1.3 + i) * 0.0009));
     (this.motes.geometry.attributes.position as THREE.BufferAttribute).array.forEach((_, i, a) => {
       if (i % 3 === 1) { (a as Float32Array)[i] += 0.0015; if (a[i] > 3.6) (a as Float32Array)[i] = 0; }
