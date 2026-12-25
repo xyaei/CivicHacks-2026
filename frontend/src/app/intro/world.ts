@@ -598,7 +598,7 @@ export class IntroWorld {
     s.add(this.lightWall);
     const streakMat = (core: number, width: number) => new THREE.ShaderMaterial({
       transparent: true, depthWrite: false, blending: THREE.NormalBlending, side: THREE.DoubleSide, toneMapped: false,
-      uniforms: { time: { value: 0 }, core: { value: core }, phase: { value: 0 }, color: { value: new THREE.Color(0x29a3ff) }, hot: { value: new THREE.Color(0xf2fbff) } },
+      uniforms: { time: { value: 0 }, core: { value: core }, phase: { value: 0 }, color: { value: new THREE.Color(0x6cc8ff) }, hot: { value: new THREE.Color(0xffffff) } },
       vertexShader: "varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }",
       fragmentShader: `uniform float time; uniform float core; uniform float phase; uniform vec3 color; uniform vec3 hot; varying vec2 vUv;
         void main(){
@@ -608,7 +608,7 @@ export class IntroWorld {
           float d = u - head; d = d - floor(d + 0.5);
           float flare = exp(-pow(d / 0.07, 2.0));
           float across = pow(1.0 - abs(vUv.y - 0.5) * 2.0, ${width.toFixed(1)});
-          float a = (0.75 * body + 1.0 * flare * body) * across * core;
+          float a = (0.5 * body + 0.85 * flare * body) * across * core;
           gl_FragColor = vec4(mix(color, hot, flare * 0.8), clamp(a, 0.0, 1.0));
         }`,
     });
@@ -631,9 +631,37 @@ export class IntroWorld {
     loops.forEach(([r0, r1, h0, h1, turns, start, tilt], i) => {
       const curve = spiral(r0, r1, h0, h1, turns, start, tilt);
       const core = new THREE.Mesh(new THREE.TubeGeometry(curve, 360, 0.055, 8, false), streakMat(1.0, 0.5));
-      const haze = new THREE.Mesh(new THREE.TubeGeometry(curve, 360, 0.24, 8, false), streakMat(0.42, 2.0));
+      const haze = new THREE.Mesh(new THREE.TubeGeometry(curve, 360, 0.24, 8, false), streakMat(0.32, 2.0));
       [core, haze].forEach((m) => { (m.material as THREE.ShaderMaterial).uniforms.phase.value = i * 0.37; this.lightWall.add(m); this.streaks.push(m.material as THREE.ShaderMaterial); });
     });
+    // sparkles scattered along the streaks, twinkling
+    const sparkPos: number[] = [], sparkPhase: number[] = [], sparkSize: number[] = [];
+    loops.forEach(([r0, r1, h0, h1, turns, start, tilt]) => {
+      const curve = spiral(r0, r1, h0, h1, turns, start, tilt);
+      for (let k = 0; k < 90; k++) {
+        const p = curve.getPoint(Math.random());
+        p.add(V((Math.random() - 0.5) * 0.5, (Math.random() - 0.5) * 0.35, (Math.random() - 0.5) * 0.5));
+        sparkPos.push(p.x, p.y, p.z); sparkPhase.push(Math.random() * 6.28); sparkSize.push(0.6 + Math.random() * 1.2);
+      }
+    });
+    const sg = new THREE.BufferGeometry();
+    sg.setAttribute("position", new THREE.Float32BufferAttribute(sparkPos, 3));
+    sg.setAttribute("phase", new THREE.Float32BufferAttribute(sparkPhase, 1));
+    sg.setAttribute("size", new THREE.Float32BufferAttribute(sparkSize, 1));
+    const sparkMat = new THREE.ShaderMaterial({
+      transparent: true, depthWrite: false, toneMapped: false,
+      uniforms: { time: { value: 0 }, scale: { value: 240 } },
+      vertexShader: `attribute float phase; attribute float size; uniform float time; uniform float scale; varying float vA;
+        void main(){ vA = pow(0.5 + 0.5 * sin(time * 2.6 + phase * 3.0), 5.0);
+          vec4 mv = modelViewMatrix * vec4(position, 1.0); gl_PointSize = size * scale * (0.4 + vA) / -mv.z; gl_Position = projectionMatrix * mv; }`,
+      fragmentShader: `varying float vA;
+        void main(){ vec2 c = gl_PointCoord - 0.5; float d = length(c);
+          float star = max(0.0, 1.0 - d * 2.0); star = star * star + 0.6 * max(0.0, 1.0 - abs(c.x) * 14.0) * max(0.0, 1.0 - abs(c.y) * 2.2) + 0.6 * max(0.0, 1.0 - abs(c.y) * 14.0) * max(0.0, 1.0 - abs(c.x) * 2.2);
+          float a = clamp(star, 0.0, 1.0) * vA; if (a < 0.02) discard;
+          gl_FragColor = vec4(mix(vec3(0.62, 0.86, 1.0), vec3(1.0), star), a); }`,
+    });
+    this.lightWall.add(new THREE.Points(sg, sparkMat));
+    this.streaks.push(sparkMat);
 
     // the projector on the floor and its beam, under the holograms
     const ringMat = (o: number) => new THREE.MeshBasicMaterial({ color: 0x8fb2ff, transparent: true, opacity: o, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false, side: THREE.DoubleSide });
