@@ -1,18 +1,18 @@
 // Hash routes, so links can be shared and the back button works:
-//   #/explore   #/judges   #/judges/MA/Name   #/verify   #/verify/MA-123   #/judge-portal
+//   #/explore   #/judges   #/judges/MA/Name   #/verify   #/verify/MA-123   #/judge-portal   #/judge-portal/demo
 import { useEffect, useState } from "react";
 
 export type Route =
   | { page: "explore" }
   | { page: "judges"; state?: string; judge?: string }
   | { page: "verify"; recordId?: string }
-  | { page: "portal" };
+  | { page: "portal"; demo?: boolean };
 
 export function parseRoute(hash: string): Route {
   const parts = hash.replace(/^#\/?/, "").split("/").map((p) => decodeURIComponent(p));
   if (parts[0] === "judges") return { page: "judges", state: parts[1] || undefined, judge: parts[2] || undefined };
   if (parts[0] === "verify") return { page: "verify", recordId: parts[1] || undefined };
-  if (parts[0] === "judge-portal") return { page: "portal" };
+  if (parts[0] === "judge-portal") return { page: "portal", demo: parts[1] === "demo" };
   return { page: "explore" };
 }
 
@@ -24,7 +24,7 @@ export function href(route: Route): string {
     case "verify":
       return route.recordId ? `#/verify/${encodeURIComponent(route.recordId)}` : "#/verify";
     case "portal":
-      return "#/judge-portal";
+      return route.demo ? "#/judge-portal/demo" : "#/judge-portal";
     default:
       return "#/explore";
   }

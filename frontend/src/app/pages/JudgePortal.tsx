@@ -4,7 +4,6 @@ import QRCode from "qrcode";
 import { Copy, Download, Eye, EyeOff, KeyRound, ShieldCheck } from "lucide-react";
 import { auth, ApiError, type AuthConfig, type Me } from "../auth";
 import { fetchJudges } from "../api";
-import { Panel } from "../ui/bits";
 import { JudgeProfile } from "./Judges";
 
 type View =
@@ -21,7 +20,11 @@ const input = "w-full rounded-md border border-[var(--bl-line)] bg-white px-3 py
 const primary = "w-full rounded-md bg-[var(--bl-blue)] px-4 py-2.5 font-semibold text-white hover:bg-[var(--bl-navy)] disabled:opacity-50";
 const link = "text-sm font-semibold text-[var(--bl-blue)] hover:underline";
 
-export function JudgePortal({ onSession }: { onSession: (me: Me | null) => void }) {
+// A sample dashboard anyone can open from the sign-in page. It uses one judge's public records only (the same data the
+// Judges page shows) and no account, so it never touches the sign-in system.
+const DEMO = { judge: "Maltby, Kevin", state: "MA" };
+
+export function JudgePortal({ onSession, demo = false }: { onSession: (me: Me | null) => void; demo?: boolean }) {
   const [view, setView] = useState<View>({ name: "loading" });
 
   useEffect(() => {
@@ -57,6 +60,8 @@ export function JudgePortal({ onSession }: { onSession: (me: Me | null) => void 
     setView({ name: "dashboard", me });
   };
 
+  if (demo) return <DemoDashboard />;
+
   if (view.name === "dashboard") {
     return (
       <Dashboard
@@ -71,18 +76,23 @@ export function JudgePortal({ onSession }: { onSession: (me: Me | null) => void 
   }
 
   return (
-    <div className="mx-auto grid max-w-5xl gap-10 px-4 pb-16 pt-10 md:grid-cols-[1fr_26rem] md:px-8">
-      <div className="hidden md:block">
-        <h1 className="text-3xl font-bold tracking-tight text-[var(--bl-navy)]">For judges</h1>
-        <p className="mt-3 text-[var(--bl-ink-2)]">
-          A private view of your bail decisions for professional review.
-        </p>
-        <ul className="mt-6 space-y-3 text-sm text-[var(--bl-ink-2)]">
-          <li className="flex gap-2"><ShieldCheck className="mt-0.5 size-4 shrink-0 text-[var(--bl-green-dark)]" aria-hidden />Court email required. Accounts are reviewed before activation.</li>
-          <li className="flex gap-2"><KeyRound className="mt-0.5 size-4 shrink-0 text-[var(--bl-green-dark)]" aria-hidden />Sign-in requires a password and an authenticator app.</li>
+    <div className="grid min-h-[calc(100dvh-4rem)] place-items-center px-4 py-8 md:px-8">
+      <div className="grid w-full max-w-[880px] overflow-hidden rounded-2xl border border-[var(--bl-line)] bg-white shadow-[0_18px_50px_-24px_rgba(15,22,41,.35)] md:grid-cols-[minmax(0,1fr)_minmax(0,1.1fr)]">
+      <div className="relative hidden flex-col justify-between overflow-hidden bg-[radial-gradient(ellipse_at_20%_0%,#22325a_0%,#0f1629_70%)] p-9 text-white md:flex">
+        <svg className="pointer-events-none absolute -bottom-10 -right-10 h-72 w-72 text-white/[0.06]" viewBox="0 0 100 100" aria-hidden>
+          <path d="M50 8 8 30h84L50 8Z M14 34h72v6H14z M20 44h8v34h-8z M38 44h8v34h-8z M56 44h8v34h-8z M74 44h8v34h-8z M10 82h80v8H10z" fill="currentColor" />
+        </svg>
+        <div className="relative">
+          <img src="/intro/title-icon.webp" alt="" className="h-16 w-auto" />
+          <h1 className="mt-6 text-3xl font-bold tracking-tight">For judges</h1>
+          <p className="mt-3 max-w-xs leading-relaxed text-white/75">A private view of your bail decisions for professional review.</p>
+        </div>
+        <ul className="relative mt-10 space-y-3 text-sm text-white/80">
+          <li className="flex gap-2.5"><ShieldCheck className="mt-0.5 size-4 shrink-0 text-[#d9ab4e]" aria-hidden />Court email required. Accounts are reviewed before activation.</li>
+          <li className="flex gap-2.5"><KeyRound className="mt-0.5 size-4 shrink-0 text-[#d9ab4e]" aria-hidden />Sign-in requires a password and an authenticator app.</li>
         </ul>
       </div>
-      <Panel className="p-6">
+      <div className="p-7 md:p-9">
         <AnimatePresence mode="wait">
           <motion.div key={view.name} initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }} transition={{ duration: 0.2 }}>
             {view.name === "loading" && <p className="py-10 text-center text-sm text-[var(--bl-ink-2)]">Loading…</p>}
@@ -108,7 +118,13 @@ export function JudgePortal({ onSession }: { onSession: (me: Me | null) => void 
             {view.name === "backup_codes" && <BackupCodes codes={view.codes} onDone={finish} />}
           </motion.div>
         </AnimatePresence>
-      </Panel>
+        {(view.name === "signin" || view.name === "signup") && (
+          <p className="mt-6 border-t border-[#eee7dd] pt-4 text-center text-sm text-[var(--bl-ink-2)]">
+            Want to look first? <a href="#/judge-portal/demo" className={link}>See a demo dashboard</a>
+          </p>
+        )}
+      </div>
+      </div>
     </div>
   );
 }
@@ -203,7 +219,9 @@ function SignUp({ onDone, onSignIn }: { onDone: (email: string) => void; onSignI
 
   const min = cfg?.min_password_length ?? 12;
   const s = strength(password, problems, min);
-  const domainOk = !cfg || cfg.email_domains.some((d) => email.toLowerCase().endsWith("@" + d));
+  // a court address only counts for its own state's judges
+  const domains = cfg ? cfg.state_domains?.[state] ?? cfg.email_domains : [];
+  const domainOk = !cfg || domains.some((d) => email.trim().toLowerCase().endsWith("@" + d));
   const judgeOk = judges.includes(judge);
   const ready = email && domainOk && judgeOk && s.level >= 3 && password === confirm;
   const colors = ["#e6ded3", "#b9473f", "#c89460", "#5f83bd", "#3f8f5a"];
@@ -229,7 +247,7 @@ function SignUp({ onDone, onSignIn }: { onDone: (email: string) => void; onSignI
       <div>
         <label htmlFor="su-email" className="mb-1 block text-sm font-medium">Court email</label>
         <input id="su-email" type="email" value={email} onChange={(e) => setEmail(e.target.value)} autoComplete="username" className={input} required />
-        {cfg && <p className={`mt-1 text-xs ${email && !domainOk ? "text-[#a8403d]" : "text-[var(--bl-ink-2)]"}`}>Use an address ending in {cfg.email_domains.map((d) => "@" + d).join(" or ")}.</p>}
+        {cfg && <p className={`mt-1 text-xs ${email && !domainOk ? "text-[#a8403d]" : "text-[var(--bl-ink-2)]"}`}>Use your {state} court address, ending in {domains.map((d) => "@" + d).join(" or ")}.</p>}
       </div>
       <div className="grid grid-cols-[7rem_1fr] gap-2">
         <div>
@@ -393,6 +411,21 @@ function BackupCodes({ codes, onDone }: { codes: string[]; onDone: () => void })
         I saved these codes somewhere safe
       </label>
       <button type="button" className={primary} disabled={!saved} onClick={onDone}>Continue to my dashboard</button>
+    </div>
+  );
+}
+
+function DemoDashboard() {
+  return (
+    <div className="mx-auto max-w-[1400px] px-4 pb-16 md:px-8">
+      <div className="mt-5 flex flex-wrap items-center justify-between gap-3 rounded-lg bg-[#fff6e3] px-4 py-2.5 text-sm text-[#7a5520]">
+        <span>Demo dashboard. It shows one Massachusetts judge's public records; no account is signed in.</span>
+        <a href="#/judge-portal" className="font-semibold underline-offset-2 hover:underline">Back to sign in</a>
+      </div>
+      <div className="pb-5 pt-5">
+        <h1 className="text-3xl font-bold tracking-tight text-[var(--bl-navy)]">Your bail decisions</h1>
+      </div>
+      <JudgeProfile judge={DEMO.judge} state={DEMO.state} framing="self" />
     </div>
   );
 }

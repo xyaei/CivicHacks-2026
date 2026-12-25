@@ -15,12 +15,11 @@ export function Judges({ state: routeState, judge }: { state?: string; judge?: s
   const state = routeState && STATES.some((s) => s.code === routeState) ? routeState : "MA";
   const [names, setNames] = useState<string[] | null>(null);
   const [query, setQuery] = useState("");
-  const [listPage, setListPage] = useState(1);
-  const PER = 12;
+  const [showCount, setShowCount] = useState(60);
 
   useEffect(() => {
     setNames(null);
-    setListPage(1);
+    setShowCount(60);
     fetchJudges(state).then((n) => setNames(Array.isArray(n) ? n : [])).catch(() => setNames([]));
   }, [state]);
 
@@ -29,20 +28,19 @@ export function Judges({ state: routeState, judge }: { state?: string; judge?: s
     const list = names ?? [];
     return q ? list.filter((n) => n.toLowerCase().includes(q)) : list;
   }, [names, query]);
-  const pages = Math.max(1, Math.ceil(matches.length / PER));
-  const shown = matches.slice((listPage - 1) * PER, listPage * PER);
+  const shown = matches.slice(0, showCount);
 
   return (
-    <div className="mx-auto max-w-[1400px] px-4 pb-16 md:px-8">
-      <div className="pb-6 pt-8">
-        <h1 className="text-3xl font-bold tracking-tight text-[var(--bl-navy)] md:text-4xl">Judges</h1>
-        <p className="mt-2 max-w-2xl text-[var(--bl-ink-2)]">
+    <div className="mx-auto flex max-w-[1400px] flex-col px-4 pb-10 md:px-8 lg:h-[calc(100dvh-4rem)] lg:pb-5">
+      <div className="flex flex-wrap items-baseline gap-x-4 gap-y-1 pb-4 pt-5">
+        <h1 className="text-3xl font-bold tracking-tight text-[var(--bl-navy)]">Judges</h1>
+        <p className="text-sm text-[var(--bl-ink-2)]">
           Bail set by each judge, by charge, compared with other judges in the same state.
         </p>
       </div>
 
-      <div className="grid gap-6 lg:grid-cols-[20rem_minmax(0,1fr)]">
-        <Panel className="p-4 lg:sticky lg:top-20 lg:self-start">
+      <div className="grid gap-5 lg:min-h-0 lg:flex-1 lg:grid-cols-[18rem_minmax(0,1fr)]">
+        <Panel className="flex flex-col p-4 lg:min-h-0">
           <div className="flex rounded-md border border-[var(--bl-line)] p-0.5" role="tablist" aria-label="State">
             {STATES.map((s) => (
               <button
@@ -62,7 +60,7 @@ export function Judges({ state: routeState, judge }: { state?: string; judge?: s
             <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-[var(--bl-ink-2)]" aria-hidden />
             <input
               value={query}
-              onChange={(e) => { setQuery(e.target.value); setListPage(1); }}
+              onChange={(e) => { setQuery(e.target.value); setShowCount(60); }}
               placeholder="Search by name"
               className="w-full rounded-md border border-[var(--bl-line)] py-2 pl-9 pr-3 text-sm focus:border-[var(--bl-blue)]"
             />
@@ -72,26 +70,26 @@ export function Judges({ state: routeState, judge }: { state?: string; judge?: s
               : query
                 ? `${matches.length.toLocaleString()} ${matches.length === 1 ? "match" : "matches"}`
                 : `${names.length.toLocaleString()} judges`}</p>
-          <ul className="mt-2">
+          {/* a scrolling list, twelve names tall; more names load as you scroll */}
+          <ul
+            className="mt-2 max-h-[23rem] overflow-y-auto pr-1 lg:max-h-[min(23rem,100%)] lg:min-h-0"
+            onScroll={(e) => {
+              const el = e.currentTarget;
+              if (el.scrollTop + el.clientHeight > el.scrollHeight - 120) setShowCount((c) => Math.min(matches.length, c + 60));
+            }}
+          >
             {shown.map((n) => (
               <li key={n}>
                 <button
                   type="button"
                   onClick={() => go({ page: "judges", state, judge: n })}
-                  className={`w-full truncate rounded px-2 py-1.5 text-left text-sm ${n === judge ? "bg-[var(--bl-sky)] font-semibold text-[var(--bl-navy)]" : "hover:bg-[#f5f0e9]"}`}
+                  className={`w-full truncate rounded px-2 py-1 text-left text-sm ${n === judge ? "bg-[var(--bl-sky)] font-semibold text-[var(--bl-navy)]" : "hover:bg-[#f5f0e9]"}`}
                 >
                   {n}
                 </button>
               </li>
             ))}
           </ul>
-          {pages > 1 && (
-            <div className="mt-3 flex items-center justify-between border-t border-[var(--bl-line)] pt-3 text-sm text-[var(--bl-ink-2)]">
-              <button type="button" disabled={listPage <= 1} onClick={() => setListPage(listPage - 1)} className="rounded-md border border-[var(--bl-line)] bg-white px-3 py-1 disabled:opacity-40">Previous</button>
-              <span className="tabular-nums">{listPage} of {pages.toLocaleString()}</span>
-              <button type="button" disabled={listPage >= pages} onClick={() => setListPage(listPage + 1)} className="rounded-md border border-[var(--bl-line)] bg-white px-3 py-1 disabled:opacity-40">Next</button>
-            </div>
-          )}
         </Panel>
 
         {judge ? (
@@ -139,8 +137,8 @@ export function JudgeProfile({ judge, state, framing = "public" }: { judge: stri
   };
 
   return (
-    <div className="min-w-0 space-y-5">
-      <Panel className="p-5">
+    <div className="flex min-w-0 flex-col gap-5 lg:min-h-0">
+      <Panel className="shrink-0 px-5 py-4">
         <div className="flex flex-wrap items-center gap-x-6 gap-y-4">
           <div className="flex min-w-0 items-center gap-4">
             <Monogram name={judge} />
@@ -156,7 +154,7 @@ export function JudgeProfile({ judge, state, framing = "public" }: { judge: stri
           </dl>
         </div>
         {info && info.courts.length > 0 && (
-          <div className="mt-4 flex flex-wrap items-center gap-1.5 border-t border-[#eee7dd] pt-3">
+          <div className="mt-3 flex flex-wrap items-center gap-1.5 border-t border-[#eee7dd] pt-2.5">
             <span className="mr-1 text-xs font-medium text-[var(--bl-ink-2)]">Courts</span>
             {info.courts.slice(0, 4).map((c) => (
               <span key={c.court} className="inline-flex items-baseline gap-1.5 rounded-md bg-[#f3eee6] px-2 py-0.5 text-sm text-[var(--bl-ink)]">
@@ -171,8 +169,8 @@ export function JudgeProfile({ judge, state, framing = "public" }: { judge: stri
         )}
       </Panel>
 
-      <div className="grid gap-5 xl:grid-cols-[minmax(0,1.05fr)_minmax(0,1fr)]">
-        <Panel className="p-5">
+      <div className="grid gap-5 lg:min-h-0 lg:flex-1 xl:grid-cols-[minmax(0,1.05fr)_minmax(0,1fr)]">
+        <Panel className="p-5 lg:min-h-0 lg:overflow-y-auto">
           <div className="mb-3 flex items-center gap-1.5">
             <h3 className="font-semibold">{framing === "self" ? "Your median bail next to other judges" : "Median bail by charge"}</h3>
             <InfoTip
@@ -183,7 +181,7 @@ export function JudgeProfile({ judge, state, framing = "public" }: { judge: stri
               }
             />
           </div>
-          <Benchmark rows={rows} minCases={stats?.minCases ?? 10} youLabel={framing === "self" ? "You" : "This judge"} limit={8} />
+          <Benchmark rows={rows} minCases={stats?.minCases ?? 10} youLabel={framing === "self" ? "You" : "This judge"} limit={6} />
           {comparable.length > 0 && (
             <div className="mt-4 border-t border-[var(--bl-line)] pt-3">
               <p className="text-xs text-[var(--bl-ink-2)]">Plain-language summary of one comparison</p>
@@ -205,12 +203,12 @@ export function JudgeProfile({ judge, state, framing = "public" }: { judge: stri
           )}
         </Panel>
 
-        <Panel className="flex min-w-0 flex-col p-5">
+        <Panel className="flex min-w-0 flex-col p-5 lg:min-h-0">
           <h3 className="mb-2 font-semibold">Cases</h3>
-          <div className="min-h-0 flex-1">
+          <div className="min-h-0 flex-1 lg:overflow-y-auto">
             {cases ? <CaseTable cases={cases.cases} /> : <p className="py-6 text-sm text-[var(--bl-ink-2)]">Loading cases…</p>}
           </div>
-          {cases && <Pager page={page} total={cases.total} size={cases.page_size} onPage={setPage} />}
+          {cases && <div className="lg:pr-14"><Pager page={page} total={cases.total} size={cases.page_size} onPage={setPage} /></div>}
         </Panel>
       </div>
     </div>

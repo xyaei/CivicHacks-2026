@@ -5,7 +5,6 @@ import * as THREE from "three";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { MeshoptDecoder } from "three/examples/jsm/libs/meshopt_decoder.module.js";
 import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
-import { RoundedBoxGeometry } from "three/examples/jsm/geometries/RoundedBoxGeometry.js";
 
 const V = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z);
 const smooth = (a: number, b: number, v: number) => { const t = Math.min(1, Math.max(0, (v - a) / (b - a))); return t * t * (3 - 2 * t); };
@@ -206,7 +205,7 @@ export class IntroWorld {
   holo: THREE.Mesh[] = [];
   private holoGlow: THREE.Mesh[] = [];
   private holoBase = 0.8;
-  private holoOn = false;
+  private holoOn = true; // the graphs are lit from the start, visible through the doors
   private clouds: THREE.Sprite[] = [];
   private lightWall!: THREE.Object3D;
   private beamWall!: THREE.Mesh;
@@ -280,6 +279,8 @@ export class IntroWorld {
     const find = (n: string) => root.getObjectByName(n) ?? root.getObjectByName(n.replace(/ /g, "_"));
     this.doorL = find("Door_L_Hinge") ?? this.doorL;
     this.doorR = find("Door_R_Hinge") ?? this.doorR;
+    // each leaf stops 1.6 cm short of the middle, leaving a gap; stretch each a touch so they meet when shut
+    this.doorL.scale.x = this.doorR.scale.x = 1.0088;
     this.button = find("Touch button glowing concentric disc") ?? this.button;
     this.scene.add(root);
     this.buttonRest = this.buttonMeshes.map((m) => m.position.y);
@@ -513,8 +514,9 @@ export class IntroWorld {
     const g = new THREE.Group();
     g.position.set(0, LAND, DOOR_Z);
     s.add(g);
-    // a bright sheet just behind the doors: the crack of light, then the doorway itself
-    this.seam = new THREE.Mesh(new THREE.PlaneGeometry(DOOR_W, DOOR_H), new THREE.MeshBasicMaterial({ color: 0xfff6e0, transparent: true, opacity: 0, toneMapped: false }));
+    // a bright sheet just behind the doors: the crack of light, then the doorway itself. It must not
+    // write depth: while it is see-through it would otherwise hide the graphs behind it until you walk past.
+    this.seam = new THREE.Mesh(new THREE.PlaneGeometry(DOOR_W, DOOR_H), new THREE.MeshBasicMaterial({ color: 0xfff6e0, transparent: true, opacity: 0, depthWrite: false, toneMapped: false }));
     this.seam.position.set(0, DOOR_H / 2 + 0.04, -0.35);
     g.add(this.seam);
     // a dark panel behind the arched glass over the doors, which also closes the gap above the leaves
@@ -878,7 +880,6 @@ export class IntroWorld {
   }
 
   async openDoors() {
-    this.holoOn = true;
     const seam = this.seam.material as THREE.MeshBasicMaterial;
     await this.run(0.16, (t) => (seam.opacity = t));
     await this.run(1.0, (t) => {
@@ -894,10 +895,6 @@ export class IntroWorld {
       (this.motes.material as THREE.PointsMaterial).opacity = 0.8 * glow;
       this.doorLight.intensity = 60 * glow;
       seam.opacity = 1 - smooth(0.2, 1, t);
-      // the graphs light up in the hall as the doors part
-      const show = smooth(0.25, 0.95, t);
-      this.holo.forEach((h) => ((h.material as THREE.MeshBasicMaterial).opacity = this.holoBase * show));
-      this.holoGlow.forEach((g) => ((g.material as THREE.MeshBasicMaterial).opacity = 0.4 * show));
     });
   }
 

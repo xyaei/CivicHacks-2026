@@ -84,7 +84,7 @@ export default function App() {
         {route.page === "verify" && <Verify recordId={route.recordId} />}
         {route.page === "portal" && (
           <Suspense fallback={<p className="p-10 text-center text-sm text-[var(--bl-ink-2)]">Loading…</p>}>
-            <JudgePortal onSession={setMe} />
+            <JudgePortal onSession={setMe} demo={route.page === "portal" && Boolean(route.demo)} />
           </Suspense>
         )}
       </main>

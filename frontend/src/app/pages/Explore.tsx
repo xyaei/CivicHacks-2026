@@ -16,7 +16,6 @@ const RANGES = [
   { value: "90d", label: "Last 90 days" },
 ];
 
-const selectCls = "rounded-md border border-[var(--bl-line)] bg-white px-3 py-2 text-sm text-[var(--bl-ink)] focus:border-[var(--bl-blue)]";
 
 export function Explore() {
   const [dateRange, setDateRange] = useState("all");
@@ -131,10 +130,24 @@ export function Explore() {
         <Panel className="flex flex-col p-4 md:p-5 lg:min-h-0" introTarget="0">
           <div className="mb-3 flex flex-wrap items-center gap-2">
             <label className="sr-only" htmlFor="range">Dates</label>
-            <select id="range" className={selectCls} value={dateRange} onChange={(e) => setDateRange(e.target.value)}>
+            <select id="range" className="rounded-md border border-[var(--bl-line)] bg-white py-1 pl-2 pr-7 text-xs text-[var(--bl-ink)] focus:border-[var(--bl-blue)]" value={dateRange} onChange={(e) => setDateRange(e.target.value)}>
               {RANGES.map((r) => <option key={r.value} value={r.value}>{r.label}</option>)}
             </select>
             <ChargePicker options={categories} value={crimes} onChange={setCrimes} />
+            <AnimatePresence mode="wait">
+              {selected && (
+                <motion.h2
+                  key={selected}
+                  initial={{ opacity: 0, y: -4 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={{ opacity: 0, y: -4 }}
+                  transition={{ duration: 0.2 }}
+                  className="ml-auto text-2xl font-bold leading-none text-[var(--bl-navy)]"
+                >
+                  {STATE_NAMES[selected] ?? selected}
+                </motion.h2>
+              )}
+            </AnimatePresence>
           </div>
           <div className="min-h-0 flex-1">
           <UsMap
@@ -154,24 +167,12 @@ export function Explore() {
         <AnimatePresence mode="wait">
           {selected ? (
             <motion.aside key={selected} initial={{ opacity: 0, x: 12 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0, x: 12 }} transition={{ duration: 0.25 }} className="flex flex-col lg:min-h-0">
-              <Panel className="p-5">
-                <h2 className="text-xl font-bold text-[var(--bl-navy)]">{STATE_NAMES[selected] ?? selected}</h2>
-                <p className="mt-0.5 text-sm text-[var(--bl-ink-2)]">
-                  {crimeLabel}
-                  {summary?.data_through ? `, records through ${shortDate(summary.data_through)}` : ""}
-                </p>
-                {summary?.most_common_charge && (
-                  <p className="mt-3 text-sm text-[var(--bl-ink-2)]">
-                    Most common charge: <span className="text-[var(--bl-ink)]">{summary.most_common_charge}</span>
-                  </p>
-                )}
-              </Panel>
               {county ? (
-                <div className="mt-4 flex flex-col lg:min-h-0 lg:flex-1">
+                <div className="flex flex-col lg:min-h-0 lg:flex-1">
                   <CountyPanel detail={countyDetail} name={county} state={selected} onBack={() => setCounty(null)} />
                 </div>
               ) : (
-              <Panel className="mt-4 flex flex-col p-5 lg:min-h-0 lg:flex-1">
+              <Panel className="flex flex-col p-5 lg:min-h-0 lg:flex-1">
                 <h3 className="font-semibold text-[var(--bl-ink)]">Counties by median bail</h3>
                 <p className="mt-0.5 text-xs text-[var(--bl-ink-2)]">By the county where the court sits. Click a county for details. Gray means fewer than {minCases} bail amounts.</p>
                 <ul className="mt-3 max-h-[26rem] space-y-1 overflow-y-auto pr-1 lg:max-h-none lg:min-h-0 lg:flex-1 lg:pb-12">
@@ -193,7 +194,7 @@ export function Explore() {
                           <div className="h-1.5 flex-1 rounded-full bg-[#eee7dd]">
                             <div className="h-full rounded-full" style={{ width: `${((a.medianBail ?? 0) / maxMedian) * 100}%`, background: bailColor(a.enoughData ? a.medianBail : null) }} />
                           </div>
-                          <span className="w-16 shrink-0 text-right text-xs tabular-nums text-[var(--bl-ink-2)]">{a.cases.toLocaleString()} cases</span>
+                          <span className="w-20 shrink-0 whitespace-nowrap text-right text-xs tabular-nums text-[var(--bl-ink-2)]">{a.cases.toLocaleString()} cases</span>
                         </div>
                       </li>
                     );

@@ -219,10 +219,10 @@ export function ChargePicker({ options, value, onChange }: { options: string[]; 
         aria-haspopup="listbox"
         aria-expanded={open}
         onClick={() => setOpen((o) => !o)}
-        className={`inline-flex min-w-[10.5rem] items-center justify-between gap-2 rounded-md border px-3 py-2 text-sm transition-colors ${value.length ? "border-[var(--bl-navy)] bg-[#eef2fa] text-[var(--bl-navy)]" : "border-[var(--bl-line)] bg-white text-[var(--bl-ink)]"}`}
+        className={`inline-flex min-w-[8.5rem] items-center justify-between gap-2 rounded-md border px-2 py-1 text-xs transition-colors ${value.length ? "border-[var(--bl-navy)] bg-[#eef2fa] text-[var(--bl-navy)]" : "border-[var(--bl-line)] bg-white text-[var(--bl-ink)]"}`}
       >
         <span className="truncate">{label}</span>
-        <svg viewBox="0 0 12 12" className={`size-3 transition-transform ${open ? "rotate-180" : ""}`} aria-hidden><path d="M2 4l4 4 4-4" fill="none" stroke="currentColor" strokeWidth="1.6" /></svg>
+        <svg viewBox="0 0 12 12" className={`size-2.5 transition-transform ${open ? "rotate-180" : ""}`} aria-hidden><path d="M2 4l4 4 4-4" fill="none" stroke="currentColor" strokeWidth="1.6" /></svg>
       </button>
       <AnimatePresence>
         {open && (
