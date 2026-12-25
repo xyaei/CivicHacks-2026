@@ -24,7 +24,7 @@ def env(monkeypatch):
     monkeypatch.setattr(config, "ENCRYPTION_KEY", Fernet.generate_key().decode())
     monkeypatch.setattr(config, "CHECK_BREACHED_PASSWORDS", False)
     monkeypatch.setattr(config, "REQUIRE_APPROVAL", True)
-    monkeypatch.setattr(auth_routes.mailer, "send_verification", lambda to, token: sent.append(token))
+    monkeypatch.setattr(auth_routes.mailer, "send_verification", lambda to, token, name: sent.append(token))
     monkeypatch.setattr(auth_routes, "judge_names", lambda state: {"Judge, Ada", "Judge, Bo"})
     monkeypatch.setattr(judge_routes, "_judge_stats", lambda judge, dr, st: {"judge": judge, "bailComparison": []})
     app.dependency_overrides[auth_routes.get_store] = lambda: store
@@ -136,7 +136,9 @@ def test_guessing_codes_ends_the_login_step(env):
     p = client.post("/auth/login", json={"email": EMAIL, "password": STRONG}).json()
     for _ in range(5):
         client.post("/auth/mfa/verify", json={"pending": p["pending"], "code": "000000"})
-    assert client.post("/auth/mfa/verify", json={"pending": p["pending"], "code": "000000"}).status_code == 401
+    # five wrong codes lock the address, so the step ends and a fresh login does not help
+    assert client.post("/auth/mfa/verify", json={"pending": p["pending"], "code": "000000"}).status_code in (401, 423)
+    assert client.post("/auth/login", json={"email": EMAIL, "password": STRONG}).status_code == 423
     # skipping straight to verify without a pending step does nothing
     assert client.post("/auth/mfa/verify", json={"pending": "made-up", "code": "123456"}).status_code == 401
 

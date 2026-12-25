@@ -209,11 +209,23 @@ Judges sign up with a court email address, confirm it from an email link, and wa
 BailLens team to approve them (a court address alone does not prove who someone is). Every
 sign-in needs the password and a code from an authenticator app; backup codes cover a lost phone.
 
+- A court address only works for its own state's judges (`JUDGE_STATE_DOMAINS`), and plain
+  addresses only: no `+tag` aliases, quotes or look-alike letters.
+- One approved account per judge. A sign-up for a judge who already has one is refused.
+- If the address does not contain the judge's last name (a clerk's address, say), the account is
+  flagged, and approving it needs `--checked`: confirm in the court's own staff directory or by
+  phone that the address belongs to the judge first.
+- The password and name chosen at sign-up are saved only when the email link is opened, so
+  someone who signs up first with another person's address cannot plant their own password.
+- The email names the judge the account is for, so the inbox owner can spot a wrong request.
+
 - Passwords: at least 12 characters, strength checked, refused if they appear in known breaches
   (Have I Been Pwned range check, so the password never leaves the server). Stored as Argon2id hashes.
 - Authenticator secrets are encrypted with `AUTH_ENCRYPTION_KEY`; codes cannot be reused.
 - Sessions are httpOnly, Secure, SameSite=Strict cookies that last 12 hours.
-- 5 wrong passwords lock an account for 15 minutes; each network is limited to 30 attempts per 15 minutes.
+- 5 wrong passwords or codes (together, across login attempts) lock an address for 15 minutes,
+  with the same message whether or not it has an account; each network is limited to 30 attempts
+  per 15 minutes, counted from Vercel's own client IP header, not one a visitor can type.
 - The dashboard always shows the signed-in judge; nothing in a request can change that.
 
 Team commands (from `backend/`):
@@ -221,6 +233,7 @@ Team commands (from `backend/`):
 ```
 python -m app.auth.admin list
 python -m app.auth.admin approve judge@jud.state.ma.us
+python -m app.auth.admin approve judge@jud.state.ma.us --checked   # only after checking a flagged address
 python -m app.auth.admin disable judge@jud.state.ma.us
 python -m app.auth.admin reset-2fa judge@jud.state.ma.us
 ```

@@ -31,6 +31,11 @@ def send(to: str, subject: str, text: str, link: str | None = None) -> None:
     r.raise_for_status()
 
 
-def send_verification(to: str, token: str) -> None:
+def send_verification(to: str, token: str, judge_name: str) -> None:
     link = f"{config.APP_BASE_URL}/?verify={token}"
-    send(to, "Confirm your BailLens judge account", "Confirm your email address to finish creating your BailLens account. The link works for 24 hours.", link)
+    text = (
+        f"Someone asked to create a BailLens judge account for {judge_name} with this address. "
+        "If that was you, open the link below to confirm it. The link works for 24 hours. "
+        "If it was not you, do not open it."
+    )
+    send(to, "Confirm your BailLens judge account", text, link)

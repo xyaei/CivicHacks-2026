@@ -25,12 +25,14 @@ class AuthStore:
 
     def ensure_indexes(self):
         self.accounts.create_index("email", unique=True)
+        self.accounts.create_index([("judge_name", 1), ("state", 1)])
         self.tokens.create_index("hash", unique=True)
         self.tokens.create_index("expires_at", expireAfterSeconds=0)
         self.sessions.create_index("hash", unique=True)
         self.sessions.create_index("expires_at", expireAfterSeconds=0)
         self.attempts.create_index("at", expireAfterSeconds=config.IP_WINDOW_MINUTES * 60)
         self.attempts.create_index([("ip", 1), ("at", 1)])
+        self.attempts.create_index([("email", 1), ("at", 1)])
 
     # ---- accounts ----
     def find_by_email(self, email: str):
@@ -39,16 +41,22 @@ class AuthStore:
     def get(self, account_id):
         return self.accounts.find_one({"_id": ObjectId(account_id) if isinstance(account_id, str) else account_id})
 
-    def create_account(self, email: str, password: str, judge_name: str) -> ObjectId:
+    def judge_claimed(self, judge_name: str, state: str, except_id=None) -> bool:
+        """Whether an approved, active account already holds this judge (one account per judge)."""
+        query = {"judge_name": judge_name, "state": state, "approved": True, "disabled": {"$ne": True}}
+        if except_id is not None:
+            query["_id"] = {"$ne": except_id}
+        return self.accounts.find_one(query) is not None
+
+    def create_account(self, email: str, password: str | None, judge_name: str | None) -> ObjectId:
+        """A password of None leaves the account without one until its email link is used."""
         doc = {
             "email": email,
-            "password_hash": security.hash_password(password),
+            "password_hash": security.hash_password(password) if password else None,
             "judge_name": judge_name,
             "email_verified": False,
             "approved": not config.REQUIRE_APPROVAL,
             "mfa_enabled": False,
-            "failed_logins": 0,
-            "locked_until": None,
             "created_at": now(),
         }
         return self.accounts.insert_one(doc).inserted_id
@@ -78,9 +86,24 @@ class AuthStore:
             return None
         return doc
 
+    def latest_token(self, account_id, kind: str):
+        docs = list(self.tokens.find({"account_id": account_id, "kind": kind}).sort("expires_at", -1).limit(1))
+        return docs[0] if docs and docs[0]["expires_at"] >= now() else None
+
     def count_token_attempt(self, doc) -> int:
         self.tokens.update_one({"_id": doc["_id"]}, {"$inc": {"attempts": 1}})
         return doc.get("attempts", 0) + 1
+
+    def use_totp_step(self, account_id, step: int) -> bool:
+        result = self.accounts.update_one(
+            {"_id": account_id, "$or": [{"mfa_last_step": {"$lt": step}}, {"mfa_last_step": None}]},
+            {"$set": {"mfa_last_step": step}},
+        )
+        return result.modified_count == 1
+
+    def use_backup_code(self, account_id, hashed: str) -> bool:
+        result = self.accounts.update_one({"_id": account_id, "backup_codes": hashed}, {"$pull": {"backup_codes": hashed}})
+        return result.modified_count == 1
 
     def delete_token(self, doc):
         self.tokens.delete_one({"_id": doc["_id"]})
@@ -122,6 +145,18 @@ class AuthStore:
     # ---- rate limits ----
     def note_attempt(self, ip: str, kind: str):
         self.attempts.insert_one({"ip": ip, "kind": kind, "at": now()})
+
+    # Wrong passwords and codes per email address (kept in the same collection, which forgets
+    # entries after the window, so a lock lasts at most that long).
+    def note_failure(self, email: str):
+        self.attempts.insert_one({"email": email, "kind": "login_fail", "at": now()})
+
+    def failures(self, email: str) -> int:
+        since = now() - timedelta(minutes=config.LOCKOUT_MINUTES)
+        return self.attempts.count_documents({"email": email, "kind": "login_fail", "at": {"$gte": since}})
+
+    def clear_failures(self, email: str):
+        self.attempts.delete_many({"email": email, "kind": "login_fail"})
 
     def too_many_attempts(self, ip: str) -> bool:
         since = now() - timedelta(minutes=config.IP_WINDOW_MINUTES)

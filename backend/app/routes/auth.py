@@ -10,8 +10,9 @@ an email has an account.
 """
 from __future__ import annotations
 
+import os
 import re
-from datetime import timedelta
+import unicodedata
 
 from fastapi import APIRouter, Cookie, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, Field
@@ -22,7 +23,10 @@ from app.auth.store import AuthStore, now
 router = APIRouter(prefix="/auth", tags=["auth"])
 
 WRONG_LOGIN = "Email or password is incorrect."
-EMAIL_RE = re.compile(r"^[^@\s]+@([A-Za-z0-9.-]+\.[A-Za-z]{2,})$")
+# Plain addresses only: no "+tag" aliases (one inbox could otherwise open many accounts),
+# no quotes or other characters a court address would not have.
+EMAIL_RE = re.compile(r"^([a-z0-9](?:[a-z0-9._'-]{0,62}[a-z0-9])?)@([a-z0-9-]+(?:\.[a-z0-9-]+)+)$")
+LOCKED = "Too many wrong tries for this account. Wait 15 minutes, then try again."
 
 
 def get_store() -> AuthStore:
@@ -35,8 +39,14 @@ def get_store() -> AuthStore:
 
 
 def client_ip(request: Request) -> str:
-    forwarded = request.headers.get("x-forwarded-for", "")
-    return (forwarded.split(",")[0].strip() if forwarded else "") or (request.client.host if request.client else "unknown")
+    # X-Forwarded-For can be typed by anyone, so it is only trusted on Vercel, whose edge sets
+    # x-vercel-forwarded-for / x-real-ip itself. Elsewhere the socket address is used.
+    if os.getenv("VERCEL"):
+        for header in ("x-vercel-forwarded-for", "x-real-ip"):
+            value = request.headers.get(header, "").split(",")[0].strip()
+            if value:
+                return value
+    return request.client.host if request.client else "unknown"
 
 
 def rate_limited(store: AuthStore, request: Request, kind: str):
@@ -56,6 +66,19 @@ def set_session_cookie(response: Response, token: str):
         samesite="strict",
         path="/",
     )
+
+
+def _letters(text: str) -> str:
+    text = unicodedata.normalize("NFKD", text)
+    return "".join(ch for ch in text.lower() if ch.isascii() and ch.isalpha())
+
+
+def email_matches_name(email: str, judge_name: str) -> bool:
+    """Whether the part of the address before @ contains the judge's last name (records list
+    judges as "Last, First"). Court formats differ (first.last, initial + last), so a miss is
+    only flagged for the person approving the account, never blocked."""
+    last = _letters(judge_name.split(",")[0])
+    return len(last) >= 2 and last in _letters(email.split("@")[0])
 
 
 def judge_names(state: str) -> set[str]:
@@ -101,7 +124,7 @@ class PasswordCheck(BaseModel):
 # ---- sign-up ----
 @router.get("/config")
 def auth_config():
-    return {"email_domains": config.EMAIL_DOMAINS, "min_password_length": config.MIN_PASSWORD_LENGTH, "requires_approval": config.REQUIRE_APPROVAL}
+    return {"email_domains": config.EMAIL_DOMAINS, "state_domains": config.STATE_DOMAINS, "min_password_length": config.MIN_PASSWORD_LENGTH, "requires_approval": config.REQUIRE_APPROVAL}
 
 
 @router.post("/password-check")
@@ -115,33 +138,48 @@ def password_check(body: PasswordCheck):
 def signup(body: SignupBody, request: Request, store: AuthStore = Depends(get_store)):
     rate_limited(store, request, "signup")
     email = body.email.strip().lower()
-    match = EMAIL_RE.match(email)
-    if not match or match.group(1) not in config.EMAIL_DOMAINS:
+    match = EMAIL_RE.fullmatch(email)
+    if not match or match.group(2) not in config.EMAIL_DOMAINS:
         raise HTTPException(400, "Use your court email address (" + ", ".join("@" + d for d in config.EMAIL_DOMAINS) + ").")
     state = body.state.upper()
+    domains = config.STATE_DOMAINS.get(state, [])
+    if match.group(2) not in domains:
+        if not domains:
+            raise HTTPException(400, "Judge accounts are not open for this state yet.")
+        raise HTTPException(400, f"For {state} judges, use your {state} court email address (" + ", ".join("@" + d for d in domains) + ").")
     if body.judge_name not in judge_names(state):
         raise HTTPException(400, "Choose your name from the list of judges for your state.")
+    if store.judge_claimed(body.judge_name, state):
+        raise HTTPException(409, "An account for this judge already exists. If it is not yours, contact the BailLens team.")
     problems = security.password_problems(body.password, email=email, name=body.judge_name)
     if problems:
         raise HTTPException(400, " ".join(problems))
 
     accepted = {"status": "check_email", "message": "If this address can sign up, we sent it a confirmation link."}
+    # The password, name and state ride on the email link and are only saved when it is
+    # clicked, so someone who signs up with another person's address first cannot leave their
+    # own password on the account the real owner later confirms.
+    details = {
+        "password_hash": security.hash_password(body.password),
+        "judge_name": body.judge_name,
+        "state": state,
+        "review_flags": [] if email_matches_name(email, body.judge_name) else ["email_name_mismatch"],
+    }
     existing = store.find_by_email(email)
     if existing:
         if not existing.get("email_verified"):
             store.delete_tokens(existing["_id"], "verify_email")
-            _send_verification(store, existing["_id"], email)
+            _send_verification(store, existing["_id"], email, details)
         return accepted  # same answer either way, so sign-up does not reveal who has an account
-    account_id = store.create_account(email, body.password, body.judge_name)
-    store.update(account_id, {"state": state})
-    _send_verification(store, account_id, email)
+    account_id = store.create_account(email, None, None)
+    _send_verification(store, account_id, email, details)
     return accepted
 
 
-def _send_verification(store: AuthStore, account_id, email: str):
-    token = store.issue_token("verify_email", account_id, config.VERIFY_EMAIL_HOURS * 60)
+def _send_verification(store: AuthStore, account_id, email: str, details: dict):
+    token = store.issue_token("verify_email", account_id, config.VERIFY_EMAIL_HOURS * 60, details=details)
     try:
-        mailer.send_verification(email, token)
+        mailer.send_verification(email, token, details["judge_name"])
     except mailer.EmailNotConfigured:
         raise HTTPException(503, "Sign-up email is not set up on this server yet.")
     except Exception:
@@ -153,8 +191,18 @@ def verify_email(body: EmailToken, store: AuthStore = Depends(get_store)):
     doc = store.find_token("verify_email", body.token)
     if not doc:
         raise HTTPException(400, "This link is invalid or has expired. Sign up again to get a new one.")
-    store.update(doc["account_id"], {"email_verified": True})
-    store.delete_token(doc)
+    details = doc.get("details") or {}
+    if not details.get("password_hash"):
+        raise HTTPException(400, "This link is invalid or has expired. Sign up again to get a new one.")
+    account = store.get(doc["account_id"])
+    if not account or account.get("email_verified"):
+        store.delete_token(doc)
+        raise HTTPException(400, "This link is invalid or has expired. Sign up again to get a new one.")
+    if store.judge_claimed(details["judge_name"], details["state"]):
+        store.delete_token(doc)
+        raise HTTPException(409, "An account for this judge already exists. If it is not yours, contact the BailLens team.")
+    store.update(doc["account_id"], {**details, "email_verified": True})
+    store.delete_tokens(doc["account_id"], "verify_email")
     account = store.get(doc["account_id"])
     return {"verified": True, "needs_approval": not account.get("approved")}
 
@@ -164,25 +212,24 @@ def verify_email(body: EmailToken, store: AuthStore = Depends(get_store)):
 def login(body: LoginBody, request: Request, store: AuthStore = Depends(get_store)):
     rate_limited(store, request, "login")
     email = body.email.strip().lower()
+    # Wrong passwords and wrong codes are counted per address, whether or not it has an account,
+    # so the lock message does not reveal which addresses are registered.
+    if store.failures(email) >= config.MAX_FAILED_LOGINS:
+        raise HTTPException(423, LOCKED)
     account = store.find_by_email(email)
-    if account and account.get("locked_until") and account["locked_until"] > now():
-        minutes = max(1, int((account["locked_until"] - now()).total_seconds() // 60) + 1)
-        raise HTTPException(423, f"Too many wrong tries. This account is locked for {minutes} more minutes.")
+    if account and not account.get("email_verified"):
+        # The password is still on the unopened email link; tell its owner to open that first.
+        pending = store.latest_token(account["_id"], "verify_email")
+        if security.verify_password(pending and (pending.get("details") or {}).get("password_hash"), body.password):
+            raise HTTPException(403, "Confirm your email address first. Check your inbox for the link.")
+        store.note_failure(email)
+        raise HTTPException(401, WRONG_LOGIN)
     if not security.verify_password(account and account.get("password_hash"), body.password) or account.get("disabled"):
-        if account:
-            failed = account.get("failed_logins", 0) + 1
-            fields = {"failed_logins": failed}
-            if failed >= config.MAX_FAILED_LOGINS:
-                fields = {"failed_logins": 0, "locked_until": now() + timedelta(minutes=config.LOCKOUT_MINUTES)}
-            store.update(account["_id"], fields)
+        store.note_failure(email)
         raise HTTPException(401, WRONG_LOGIN)
 
-    fields = {"failed_logins": 0, "locked_until": None}
     if security.needs_rehash(account["password_hash"]):
-        fields["password_hash"] = security.hash_password(body.password)
-    store.update(account["_id"], fields)
-    if not account.get("email_verified"):
-        raise HTTPException(403, "Confirm your email address first. Check your inbox for the link.")
+        store.update(account["_id"], {"password_hash": security.hash_password(body.password)})
     if not account.get("approved"):
         raise HTTPException(403, "Your account is waiting for approval by the BailLens team.")
 
@@ -196,10 +243,15 @@ def _pending(store: AuthStore, token: str, stage: str):
     doc = store.find_token("mfa_pending", token)
     if not doc or doc.get("stage") != stage:
         raise HTTPException(401, "Your login step expired. Start again.")
+    account = store.get(doc["account_id"])
+    # Logging in again for a fresh step does not reset the count: wrong codes add to the
+    # same per-address limit as wrong passwords.
+    if account and store.failures(account["email"]) >= config.MAX_FAILED_LOGINS:
+        store.delete_token(doc)
+        raise HTTPException(423, LOCKED)
     if store.count_token_attempt(doc) > config.MAX_PENDING_ATTEMPTS:
         store.delete_token(doc)
         raise HTTPException(401, "Too many wrong codes. Start again.")
-    account = store.get(doc["account_id"])
     if not account or account.get("disabled"):
         raise HTTPException(401, "Your login step expired. Start again.")
     return doc, account
@@ -215,10 +267,12 @@ def mfa_setup(body: PendingBody, store: AuthStore = Depends(get_store)):
 
 @router.post("/mfa/confirm")
 def mfa_confirm(body: CodeBody, request: Request, response: Response, store: AuthStore = Depends(get_store)):
+    rate_limited(store, request, "mfa")
     doc, account = _pending(store, body.pending, "setup")
     secret = security.decrypt(account.get("mfa_secret_pending") or "")
     step = secret and security.totp_step(secret, body.code, None)
     if not step:
+        store.note_failure(account["email"])
         raise HTTPException(400, "That code did not match. Check your phone's time is automatic and try the newest code.")
     codes = security.new_backup_codes()
     store.update(
@@ -233,26 +287,31 @@ def mfa_confirm(body: CodeBody, request: Request, response: Response, store: Aut
         unset={"mfa_secret_pending": ""},
     )
     store.delete_token(doc)
+    store.clear_failures(account["email"])
     set_session_cookie(response, store.create_session(account["_id"], client_ip(request), request.headers.get("user-agent", "")))
     return {"ok": True, "backup_codes": codes, "judge_name": account["judge_name"]}
 
 
 @router.post("/mfa/verify")
 def mfa_verify(body: CodeBody, request: Request, response: Response, store: AuthStore = Depends(get_store)):
+    rate_limited(store, request, "mfa")
     doc, account = _pending(store, body.pending, "verify")
     secret = security.decrypt(account.get("mfa_secret") or "")
     step = secret and security.totp_step(secret, body.code, account.get("mfa_last_step"))
     used_backup = False
-    if step:
-        store.update(account["_id"], {"mfa_last_step": step})
+    # Both updates only succeed if nothing used the same code first, so two requests sent at
+    # once with one code cannot both get in.
+    if step and store.use_totp_step(account["_id"], step):
+        pass
     else:
         code = security.normalize_backup_code(body.code)
         hashed = code and security.token_hash(code)
-        if not hashed or hashed not in (account.get("backup_codes") or []):
+        if not hashed or not store.use_backup_code(account["_id"], hashed):
+            store.note_failure(account["email"])
             raise HTTPException(400, "That code did not match.")
-        store.accounts.update_one({"_id": account["_id"]}, {"$pull": {"backup_codes": hashed}})
         used_backup = True
     store.delete_token(doc)
+    store.clear_failures(account["email"])
     set_session_cookie(response, store.create_session(account["_id"], client_ip(request), request.headers.get("user-agent", "")))
     left = len(account.get("backup_codes") or []) - (1 if used_backup else 0)
     return {"ok": True, "judge_name": account["judge_name"], "backup_codes_left": left}

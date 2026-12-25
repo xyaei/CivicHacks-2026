@@ -35,6 +35,7 @@ async function call<T>(path: string, body?: unknown): Promise<T> {
 
 export interface AuthConfig {
   email_domains: string[];
+  state_domains?: Record<string, string[]>;
   min_password_length: number;
   requires_approval: boolean;
 }
