@@ -222,7 +222,7 @@ export function Intro({ onDone }: { onDone: () => void }) {
             TITLE === "center"
               ? "absolute inset-x-0 top-[3.5%] flex flex-col items-center gap-[0.6vh]"
               : TITLE === "corner"
-                ? "absolute bottom-[9%] left-[4.5%] flex flex-col items-start gap-3"
+                ? "absolute bottom-[7.5rem] left-[4.5%] flex flex-col items-start gap-3"
                 : "absolute left-[4.5%] top-[6%] flex items-center gap-[1.4vw]"
           }
           initial={{ opacity: 0, y: TITLE === "corner" ? 10 : -10 }}
@@ -285,8 +285,8 @@ function useOffset(v: MotionValue<number>, offset: number) {
 
 // Massachusetts from the site's own map file, for the hologram and the panel.
 let maPaths: { d: string; box: [number, number, number, number] } | null = null;
-// Title card layout. The default is the mark at the top left; ?title=center or ?title=corner shows the others.
-const TITLE = typeof location !== "undefined" ? new URLSearchParams(location.search).get("title") ?? "top" : "top";
+// Title card layout. The default is the mark at the lower left; ?title=top or ?title=center shows the others.
+const TITLE = typeof location !== "undefined" ? new URLSearchParams(location.search).get("title") ?? "corner" : "corner";
 
 const maReady = fetch("/maps/counties/MA.json")
   .then((r) => r.json())

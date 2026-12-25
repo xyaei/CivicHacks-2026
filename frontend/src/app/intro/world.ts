@@ -207,6 +207,7 @@ export class IntroWorld {
   private holoOn = false;
   private clouds: THREE.Sprite[] = [];
   private lightWall!: THREE.Object3D;
+  private beamWall!: THREE.Mesh;
   private streaks: THREE.ShaderMaterial[] = [];
   private hand = new THREE.Group();
   private handTip = new THREE.Object3D();
@@ -574,13 +575,30 @@ export class IntroWorld {
     const MED = V(0, FLOOR + 0.012, -0.75), MED_R = 3.72;
     const rim = new THREE.Mesh(new THREE.RingGeometry(MED_R - 0.07, MED_R + 0.03, 128), new THREE.MeshBasicMaterial({ color: 0x8cc4ff, transparent: true, opacity: 0.95, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false, side: THREE.DoubleSide }));
     rim.rotation.x = -Math.PI / 2; rim.position.copy(MED); s.add(rim);
+    // the soft wall of white-blue light beams rising from the rim, as before
+    const bc = document.createElement("canvas"); bc.width = 1024; bc.height = 256;
+    const bg = bc.getContext("2d")!;
+    for (let i = 0; i < 1024; i += 2) {
+      const beam = Math.max(0, Math.sin(i * 0.11) * 0.5 + Math.sin(i * 0.037 + 1.3) * 0.5);
+      const a = 0.12 + 0.88 * beam ** 3;
+      const gr = bg.createLinearGradient(0, 256, 0, 0);
+      gr.addColorStop(0, `rgba(150,205,255,${a})`); gr.addColorStop(0.35, `rgba(110,170,255,${a * 0.55})`); gr.addColorStop(1, "rgba(90,150,255,0)");
+      bg.fillStyle = gr; bg.fillRect(i, 0, 2, 256);
+    }
+    const beamTex = new THREE.CanvasTexture(bc); beamTex.wrapS = THREE.RepeatWrapping; beamTex.repeat.set(3, 1);
+    this.beamWall = new THREE.Mesh(
+      new THREE.CylinderGeometry(MED_R, MED_R, 2.6, 160, 1, true),
+      new THREE.MeshBasicMaterial({ map: beamTex, transparent: true, opacity: 0.85, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false, side: THREE.DoubleSide }),
+    );
+    this.beamWall.position.set(MED.x, FLOOR + 1.3, MED.z); s.add(this.beamWall);
+
     // swirling streaks of blue light spiralling up round the floor, each brightest at its head and fading at its tail
     this.lightWall = new THREE.Group();
     this.lightWall.position.set(MED.x, FLOOR, MED.z);
     s.add(this.lightWall);
     const streakMat = (core: number, width: number) => new THREE.ShaderMaterial({
       transparent: true, depthWrite: false, blending: THREE.NormalBlending, side: THREE.DoubleSide, toneMapped: false,
-      uniforms: { time: { value: 0 }, core: { value: core }, phase: { value: 0 }, color: { value: new THREE.Color(0x2f86ff) }, hot: { value: new THREE.Color(0xd4ecff) } },
+      uniforms: { time: { value: 0 }, core: { value: core }, phase: { value: 0 }, color: { value: new THREE.Color(0x29a3ff) }, hot: { value: new THREE.Color(0xf2fbff) } },
       vertexShader: "varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }",
       fragmentShader: `uniform float time; uniform float core; uniform float phase; uniform vec3 color; uniform vec3 hot; varying vec2 vUv;
         void main(){
@@ -590,7 +608,7 @@ export class IntroWorld {
           float d = u - head; d = d - floor(d + 0.5);
           float flare = exp(-pow(d / 0.07, 2.0));
           float across = pow(1.0 - abs(vUv.y - 0.5) * 2.0, ${width.toFixed(1)});
-          float a = (0.55 * body + 0.9 * flare * body) * across * core;
+          float a = (0.75 * body + 1.0 * flare * body) * across * core;
           gl_FragColor = vec4(mix(color, hot, flare * 0.8), clamp(a, 0.0, 1.0));
         }`,
     });
@@ -612,8 +630,8 @@ export class IntroWorld {
     ];
     loops.forEach(([r0, r1, h0, h1, turns, start, tilt], i) => {
       const curve = spiral(r0, r1, h0, h1, turns, start, tilt);
-      const core = new THREE.Mesh(new THREE.TubeGeometry(curve, 360, 0.05, 8, false), streakMat(1.0, 0.6));
-      const haze = new THREE.Mesh(new THREE.TubeGeometry(curve, 360, 0.2, 8, false), streakMat(0.3, 2.0));
+      const core = new THREE.Mesh(new THREE.TubeGeometry(curve, 360, 0.055, 8, false), streakMat(1.0, 0.5));
+      const haze = new THREE.Mesh(new THREE.TubeGeometry(curve, 360, 0.24, 8, false), streakMat(0.42, 2.0));
       [core, haze].forEach((m) => { (m.material as THREE.ShaderMaterial).uniforms.phase.value = i * 0.37; this.lightWall.add(m); this.streaks.push(m.material as THREE.ShaderMaterial); });
     });
 
@@ -728,6 +746,7 @@ export class IntroWorld {
     // gentle life in the hall
     this.rings.forEach((r, i) => (r.rotation.z = time * (i % 2 ? -0.25 : 0.35)));
     if (this.lightWall) this.lightWall.rotation.y = -time * 0.35;
+    if (this.beamWall) { this.beamWall.rotation.y = time * 0.12; (this.beamWall.material as THREE.MeshBasicMaterial).opacity = 0.72 + 0.13 * Math.sin(time * 1.7); }
     this.streaks.forEach((m) => (m.uniforms.time.value = time));
     this.clouds.forEach((c, i) => (c.position.x += 0.012 + (i % 3) * 0.004));
     this.holo.forEach((h, i) => (h.position.y += Math.sin(time * 1.3 + i) * 0.0009));
