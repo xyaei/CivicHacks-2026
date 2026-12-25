@@ -205,6 +205,7 @@ export class IntroWorld {
   private holoGlow: THREE.Mesh[] = [];
   private holoBase = 0.9;
   private loops: { m: THREE.Object3D; speed: number }[] = [];
+  private clouds: THREE.Sprite[] = [];
   private hand = new THREE.Group();
   private handTip = new THREE.Object3D();
   private handIndex: THREE.Object3D[] = [];
@@ -301,6 +302,37 @@ export class IntroWorld {
     sun.shadow.normalBias = 0.02;
     s.add(sun, sun.target);
 
+    // soft clouds drifting across the sky, some above the skylight too
+    const cloudTex = (seed: number) => {
+      const c = document.createElement("canvas"); c.width = 512; c.height = 256;
+      const g = c.getContext("2d")!;
+      let r = seed;
+      const rnd = () => ((r = (r * 9301 + 49297) % 233280) / 233280);
+      for (let i = 0; i < 26; i++) {
+        const x = 80 + rnd() * 352, y = 150 - Math.sin(((x - 80) / 352) * Math.PI) * (40 + rnd() * 60) + rnd() * 30, rad = 40 + rnd() * 55;
+        const gr = g.createRadialGradient(x, y, 0, x, y, rad);
+        gr.addColorStop(0, "rgba(255,255,255,.9)"); gr.addColorStop(0.55, "rgba(252,246,240,.55)"); gr.addColorStop(1, "rgba(245,235,228,0)");
+        g.fillStyle = gr; g.beginPath(); g.arc(x, y, rad, 0, Math.PI * 2); g.fill();
+      }
+      // a warmer, slightly shaded underside, as late sun gives
+      g.globalCompositeOperation = "source-atop";
+      const under = g.createLinearGradient(0, 110, 0, 220); under.addColorStop(0, "rgba(255,255,255,0)"); under.addColorStop(1, "rgba(214,190,190,.55)");
+      g.fillStyle = under; g.fillRect(0, 0, 512, 256);
+      const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t;
+    };
+    const cloudMats = [1, 2, 3, 4].map((k) => new THREE.SpriteMaterial({ map: cloudTex(k * 7919), transparent: true, depthWrite: false, fog: false, opacity: 0.92 }));
+    // placed by direction from where you start, so they sit in the sky you can see around the building
+    const spots: [number, number, number][] = [
+      [-38, 40, 90], [-22, 52, 110], [-6, 61, 120], [12, 47, 100], [27, 56, 115], [42, 38, 90], [55, 46, 95], [-52, 33, 85], [4, 34, 130],
+    ];
+    spots.forEach(([az, el, dist], i) => {
+      const a = THREE.MathUtils.degToRad(az), e = THREE.MathUtils.degToRad(el);
+      const sp = new THREE.Sprite(cloudMats[i % 4]);
+      sp.position.set(Math.sin(a) * Math.cos(e) * dist, 1.6 + Math.sin(e) * dist, 19.5 - Math.cos(a) * Math.cos(e) * dist);
+      const w = dist * (0.42 + (i % 3) * 0.07); sp.scale.set(w, w * 0.45, 1);
+      s.add(sp); this.clouds.push(sp);
+    });
+
     // a paved walk up to the plaza, lawns on both sides, trees and lamp posts
     const walk = new THREE.Mesh(new THREE.PlaneGeometry(9, 26), stdMat(richPavers(21), [2.25, 6.5], { roughness: 0.92 }));
     walk.rotation.x = -Math.PI / 2; walk.position.set(0, -0.035, 29); walk.receiveShadow = true;
@@ -341,18 +373,23 @@ export class IntroWorld {
   // ---------- your right hand, as a 3D model ----------
   // Palm down, pointing along -z, with the index finger out. The group's origin is the wrist.
   private buildHand() {
-    const skin = new THREE.MeshPhysicalMaterial({ color: 0xd49a72, roughness: 0.52, sheen: 0.6, sheenColor: new THREE.Color(0xf2b48c), sheenRoughness: 0.6 });
-    const nail = new THREE.MeshStandardMaterial({ color: 0xe9bfa6, roughness: 0.3 });
-    const suit = new THREE.MeshStandardMaterial({ color: 0x5e4c49, roughness: 0.86 }); // the brown coat from the opening
-    const shirt = new THREE.MeshStandardMaterial({ color: 0xf4f1ea, roughness: 0.7 });
-    const brass = new THREE.MeshStandardMaterial({ color: 0xc8a35a, metalness: 0.9, roughness: 0.3 });
+    // Drawn in the same style as the hand holding the magnifying glass: flat cel shading in its colours,
+    // with a thin dark outline round every part.
+    const bands = new THREE.DataTexture(new Uint8Array([120, 120, 120, 255, 200, 200, 200, 255, 255, 255, 255, 255]), 3, 1);
+    bands.minFilter = bands.magFilter = THREE.NearestFilter; bands.needsUpdate = true;
+    const toon = (color: number) => new THREE.MeshToonMaterial({ color, gradientMap: bands });
+    const skin = toon(0xf6bba4);
+    const nail = toon(0xffd6c6);
+    const suit = toon(0x6b5657); // the brown coat from the opening
+    const shirt = toon(0xf1ecea);
+    const brass = toon(0xe0b25a);
     const h = this.hand;
     const along = (geo: THREE.BufferGeometry, len: number) => { geo.rotateX(-Math.PI / 2); geo.translate(0, 0, -len / 2); return geo; };
     // sleeve, cuff and cufflink, wrist
     const sleeve = new THREE.Mesh(along(new THREE.CylinderGeometry(0.047, 0.056, 0.6, 28), 0.6), suit); sleeve.rotation.y = Math.PI; sleeve.position.z = 0.045; h.add(sleeve);
     const cuff = new THREE.Mesh(along(new THREE.CylinderGeometry(0.037, 0.039, 0.035, 28), 0.035), shirt); cuff.rotation.y = Math.PI; cuff.position.z = 0.012; h.add(cuff);
     // the coat's cuff strap and its square brass buckle
-    const strapMat = new THREE.MeshStandardMaterial({ color: 0x4d3e3c, roughness: 0.8 });
+    const strapMat = toon(0x564546);
     const strap = new THREE.Mesh(along(new THREE.CylinderGeometry(0.0545, 0.0545, 0.034, 28), 0.034), strapMat); strap.rotation.y = Math.PI; strap.position.z = 0.075; h.add(strap);
     const buckle = new THREE.Mesh(new THREE.TorusGeometry(0.013, 0.0024, 6, 4), brass); buckle.rotation.set(Math.PI / 2, Math.PI / 4, 0); buckle.position.set(0, 0.056, 0.092); h.add(buckle);
     const wrist = new THREE.Mesh(along(new THREE.CapsuleGeometry(0.026, 0.03, 6, 16), 0.05), skin); wrist.scale.set(1.25, 0.8, 1); wrist.position.z = 0.012; h.add(wrist);
@@ -388,7 +425,15 @@ export class IntroWorld {
     const t1 = new THREE.Mesh(along(new THREE.CapsuleGeometry(0.0125, 0.04, 6, 14), 0.04), skin); thumb.add(t1);
     const tj = new THREE.Group(); tj.position.z = -0.04; tj.rotation.set(-0.2, 0.55, 0); thumb.add(tj);
     const t2 = new THREE.Mesh(along(new THREE.CapsuleGeometry(0.011, 0.028, 6, 14), 0.028), skin); tj.add(t2);
-    h.traverse((o) => { if ((o as THREE.Mesh).isMesh) { o.castShadow = true; o.receiveShadow = true; } });
+    const outline = new THREE.ShaderMaterial({
+      side: THREE.BackSide,
+      uniforms: { color: { value: new THREE.Color(0x3a2624) } },
+      vertexShader: "void main(){ vec3 p = position + normal * 0.0011; gl_Position = projectionMatrix * modelViewMatrix * vec4(p, 1.0); }",
+      fragmentShader: "uniform vec3 color; void main(){ gl_FragColor = vec4(color, 1.0); }",
+    });
+    const parts: THREE.Mesh[] = [];
+    h.traverse((o) => { if ((o as THREE.Mesh).isMesh) parts.push(o as THREE.Mesh); });
+    for (const m of parts) { m.castShadow = true; m.add(new THREE.Mesh(m.geometry, outline)); }
     h.scale.setScalar(1.4);
     h.visible = false;
     this.scene.add(h);
@@ -639,6 +684,7 @@ export class IntroWorld {
     // gentle life in the hall
     this.rings.forEach((r, i) => (r.rotation.z = time * (i % 2 ? -0.25 : 0.35)));
     this.loops.forEach((l) => (l.m.rotation.z += l.speed * 0.016));
+    this.clouds.forEach((c, i) => (c.position.x += 0.012 + (i % 3) * 0.004));
     this.holo.forEach((h, i) => (h.position.y += Math.sin(time * 1.3 + i) * 0.0009));
     (this.motes.geometry.attributes.position as THREE.BufferAttribute).array.forEach((_, i, a) => {
       if (i % 3 === 1) { (a as Float32Array)[i] += 0.0015; if (a[i] > 3.6) (a as Float32Array)[i] = 0; }

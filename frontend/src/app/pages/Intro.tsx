@@ -200,6 +200,40 @@ export function Intro({ onDone }: { onDone: () => void }) {
         />
       </motion.div>
 
+      {/* the title card: the BailLens mark at the top left, fading into the scene, and the tagline at the bottom */}
+      <motion.div
+        className="pointer-events-none absolute inset-0"
+        initial={{ opacity: 0 }}
+        animate={{ opacity: idle || phase === "loading" ? 1 : 0 }}
+        transition={{ duration: idle || phase === "loading" ? 0.8 : 0.45 }}
+      >
+        {/* while the courthouse loads, a navy backdrop so the title card stands on its own */}
+        <motion.div className="absolute inset-0" initial={{ opacity: 1 }} animate={{ opacity: phase === "loading" ? 1 : 0 }} transition={{ duration: 0.9 }} style={{ background: "radial-gradient(ellipse at 30% 20%, #16295a 0%, #0b1838 60%, #070f26 100%)" }} />
+        <div className="absolute inset-0" style={{ background: "radial-gradient(ellipse 62% 58% at 0% 0%, rgba(8,20,52,.94) 0%, rgba(8,20,52,.72) 38%, rgba(8,20,52,0) 100%)" }} />
+        <div className="absolute inset-x-0 bottom-0 h-[34%]" style={{ background: "linear-gradient(to top, rgba(8,20,52,.82), rgba(8,20,52,.45) 45%, rgba(8,20,52,0))" }} />
+        <motion.div
+          className="absolute left-[4.5%] top-[6%] flex items-center gap-[1.4vw]"
+          initial={{ opacity: 0, y: -10 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ duration: 0.9, ease: [0.2, 0.7, 0.2, 1] }}
+        >
+          <img src="/intro/title-icon.webp" alt="" className="h-[clamp(64px,11vw,132px)] w-auto drop-shadow-[0_6px_14px_rgba(0,0,0,.35)]" />
+          <span className="-ml-[0.6vw] font-[family-name:var(--bl-serif)] text-[clamp(40px,7vw,88px)] font-semibold leading-none tracking-tight text-[#f5ead6] [text-shadow:0_2px_12px_rgba(0,0,0,.35)]">
+            Ba<span className="text-[#d9ab4e]">i</span>lLens
+          </span>
+        </motion.div>
+      </motion.div>
+      <motion.div
+        className="pointer-events-none absolute inset-x-0 bottom-[4.75rem] flex items-center justify-center gap-3"
+        initial={{ opacity: 0 }}
+        animate={{ opacity: idle || phase === "loading" ? 1 : 0 }}
+        transition={{ delay: idle || phase === "loading" ? 0.3 : 0, duration: 0.5 }}
+      >
+        <span className="h-px w-[clamp(28px,6vw,80px)] bg-[#d9ab4e]" />
+        <span className="text-[clamp(11px,1.15vw,15px)] font-semibold uppercase tracking-[0.28em] text-[#f5ead6]">Public bail data dashboard</span>
+        <span className="h-px w-[clamp(28px,6vw,80px)] bg-[#d9ab4e]" />
+      </motion.div>
+
       <motion.p
         initial={{ opacity: 0, y: 8 }}
         animate={{ opacity: idle || phase === "loading" ? 1 : 0, y: 0 }}
