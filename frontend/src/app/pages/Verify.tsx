@@ -8,12 +8,36 @@ import { shortDate } from "../format";
 
 const short = (h?: string) => (h ? `${h.slice(0, 10)}…${h.slice(-6)}` : "—");
 
+// The records this visitor has checked, kept in their own browser.
+type Check = { id: string; status: string; at: number };
+const HISTORY_KEY = "bl-verify-history";
+function loadHistory(): Check[] {
+  try {
+    const v = JSON.parse(localStorage.getItem(HISTORY_KEY) || "[]");
+    return Array.isArray(v) ? v.filter((h) => h && typeof h.id === "string").slice(0, 12) : [];
+  } catch {
+    return [];
+  }
+}
+function saveHistory(list: Check[]) {
+  try { localStorage.setItem(HISTORY_KEY, JSON.stringify(list)); } catch { /* storage can be off */ }
+}
+function timeAgo(at: number) {
+  const m = Math.round((Date.now() - at) / 60000);
+  if (m < 1) return "Just now";
+  if (m < 60) return `${m} min ago`;
+  const h = Math.round(m / 60);
+  if (h < 24) return `${h} hr ago`;
+  return new Date(at).toLocaleDateString(undefined, { month: "short", day: "numeric" });
+}
+
 export function Verify({ recordId }: { recordId?: string }) {
   const [input, setInput] = useState(recordId ?? "");
   const [result, setResult] = useState<VerifyRecordResult | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [feed, setFeed] = useState<AuditFeedRecord[] | null>(null);
+  const [history, setHistory] = useState<Check[]>(loadHistory);
 
   useEffect(() => {
     fetchAuditFeed(12).then(setFeed).catch(() => setFeed([]));
@@ -25,7 +49,15 @@ export function Verify({ recordId }: { recordId?: string }) {
     if (!recordId) return;
     setLoading(true);
     fetchVerifyRecord(recordId)
-      .then(setResult)
+      .then((r) => {
+        setResult(r);
+        // remember this check on this device
+        setHistory((old) => {
+          const next = [{ id: r.record_id || recordId, status: r.status, at: Date.now() }, ...old.filter((h) => h.id !== (r.record_id || recordId))].slice(0, 12);
+          saveHistory(next);
+          return next;
+        });
+      })
       .catch(() => setError("The blockchain check is unavailable right now. Try again in a minute."))
       .finally(() => setLoading(false));
   }, [recordId]);
@@ -34,15 +66,13 @@ export function Verify({ recordId }: { recordId?: string }) {
     <div className="mx-auto max-w-[1100px] px-4 pb-16 md:px-8">
       <div className="pb-6 pt-8">
         <h1 className="text-3xl font-bold tracking-tight text-[var(--bl-navy)] md:text-4xl">Verify a record</h1>
-        <p className="mt-2 max-w-2xl text-[var(--bl-ink-2)]">
-          Each record's fingerprint is stored on the Solana blockchain. Enter a record ID to confirm the record has not changed since it was
-          published.
-        </p>
+        <p className="mt-2 text-[var(--bl-ink-2)]">Enter a record ID to confirm it still matches the fingerprint stored on the Solana blockchain.</p>
       </div>
 
-      <Panel className="p-5 md:p-6">
+      <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_18rem]">
+      <Panel className="p-5 md:p-6 lg:self-start">
         <form
-          className="flex flex-col gap-2 sm:flex-row"
+          className="flex max-w-xl flex-col gap-2 sm:flex-row"
           onSubmit={(e) => {
             e.preventDefault();
             const id = input.trim();
@@ -55,10 +85,10 @@ export function Verify({ recordId }: { recordId?: string }) {
             value={input}
             onChange={(e) => setInput(e.target.value)}
             placeholder="Record ID, like MA-16722766 or NY-…"
-            className="flex-1 rounded-md border border-[var(--bl-line)] px-4 py-3 text-base focus:border-[var(--bl-blue)]"
+            className="flex-1 rounded-md border border-[var(--bl-line)] px-3 py-2 text-sm focus:border-[var(--bl-blue)]"
             autoComplete="off"
           />
-          <button type="submit" className="rounded-md bg-[var(--bl-blue)] px-5 py-3 font-semibold text-white hover:bg-[var(--bl-navy)]">
+          <button type="submit" className="rounded-md bg-[var(--bl-blue)] px-4 py-2 text-sm font-semibold text-white hover:bg-[var(--bl-navy)]">
             Check record
           </button>
         </form>
@@ -66,7 +96,37 @@ export function Verify({ recordId }: { recordId?: string }) {
         {loading && <p className="mt-5 text-sm text-[var(--bl-ink-2)]">Checking the blockchain…</p>}
         {error && <p className="mt-5 text-sm text-[var(--bl-red)]">{error}</p>}
         {result && <Trace result={result} />}
+        {!result && !loading && !error && <p className="mt-4 text-sm text-[var(--bl-ink-2)]">Record IDs are listed with each case on the Judges page.</p>}
       </Panel>
+
+      <Panel className="p-5 lg:self-start">
+        <div className="flex items-center justify-between">
+          <h2 className="font-semibold">Your checks</h2>
+          {history.length > 0 && (
+            <button type="button" className="text-xs font-medium text-[var(--bl-ink-2)] hover:text-[var(--bl-navy)]" onClick={() => { setHistory([]); saveHistory([]); }}>
+              Clear
+            </button>
+          )}
+        </div>
+        {history.length ? (
+          <ul className="mt-3 space-y-1">
+            {history.map((h) => (
+              <li key={h.id}>
+                <a href={href({ page: "verify", recordId: h.id })} className={`flex items-center justify-between gap-2 rounded-md px-2 py-1.5 text-sm hover:bg-[#f5f0e9] ${h.id === recordId ? "bg-[var(--bl-sky)]" : ""}`}>
+                  <span className="min-w-0">
+                    <span className="block truncate font-medium text-[var(--bl-navy)]">{h.id}</span>
+                    <span className="block text-xs text-[var(--bl-ink-2)]">{timeAgo(h.at)}</span>
+                  </span>
+                  <span className={`size-2.5 shrink-0 rounded-full ${h.status === "verified" ? "bg-[var(--bl-green)]" : h.status === "mismatch" ? "bg-[var(--bl-red)]" : "bg-[#c9bfae]"}`} title={h.status} />
+                </a>
+              </li>
+            ))}
+          </ul>
+        ) : (
+          <p className="mt-2 text-sm text-[var(--bl-ink-2)]">Records you check appear here, on this device only.</p>
+        )}
+      </Panel>
+      </div>
 
       <Panel className="mt-6 p-5 md:p-6">
         <h2 className="font-semibold">Recently certified</h2>

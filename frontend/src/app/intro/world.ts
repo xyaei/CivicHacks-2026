@@ -211,7 +211,6 @@ export class IntroWorld {
   private streaks: THREE.ShaderMaterial[] = [];
   private hand = new THREE.Group();
   private handTip = new THREE.Object3D();
-  private handIndex: THREE.Object3D[] = [];
 
   constructor(canvas: HTMLCanvasElement) {
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: "high-performance" });
@@ -232,7 +231,7 @@ export class IntroWorld {
     this.buildHall();
     this.buildHand();
     this.aim(V(0, 6.1, DOOR_Z), 0);
-    this.ready = this.loadModel();
+    this.ready = Promise.all([this.loadModel(), this.loadHand().catch(() => undefined)]).then(() => undefined);
   }
 
   // ---------- the courthouse model ----------
@@ -376,70 +375,58 @@ export class IntroWorld {
   // ---------- your right hand, as a 3D model ----------
   // Palm down, pointing along -z, with the index finger out. The group's origin is the wrist.
   private buildHand() {
-    // Drawn in the same style as the hand holding the magnifying glass: flat cel shading in its colours,
-    // with a thin dark outline round every part.
-    const bands = new THREE.DataTexture(new Uint8Array([120, 120, 120, 255, 200, 200, 200, 255, 255, 255, 255, 255]), 3, 1);
-    bands.minFilter = bands.magFilter = THREE.NearestFilter; bands.needsUpdate = true;
-    const toon = (color: number) => new THREE.MeshToonMaterial({ color, gradientMap: bands });
-    const skin = toon(0xf6bba4);
-    const nail = toon(0xffd6c6);
-    const suit = toon(0x6b5657); // the brown coat from the opening
-    const shirt = toon(0xf1ecea);
-    const brass = toon(0xe0b25a);
+    // The coat sleeve, cuff and buckle from the opening hand; the hand itself is a real hand model, loaded below.
+    const suit = new THREE.MeshStandardMaterial({ color: 0x5f4d4d, roughness: 0.88 });
+    const shirt = new THREE.MeshStandardMaterial({ color: 0xf1ede8, roughness: 0.75 });
+    const brass = new THREE.MeshStandardMaterial({ color: 0xc9a25a, metalness: 0.9, roughness: 0.32 });
+    const strapMat = new THREE.MeshStandardMaterial({ color: 0x4b3d3d, roughness: 0.85 });
     const h = this.hand;
     const along = (geo: THREE.BufferGeometry, len: number) => { geo.rotateX(-Math.PI / 2); geo.translate(0, 0, -len / 2); return geo; };
-    // sleeve, cuff and cufflink, wrist
-    const sleeve = new THREE.Mesh(along(new THREE.CylinderGeometry(0.047, 0.056, 0.6, 28), 0.6), suit); sleeve.rotation.y = Math.PI; sleeve.position.z = 0.045; h.add(sleeve);
-    const cuff = new THREE.Mesh(along(new THREE.CylinderGeometry(0.037, 0.039, 0.035, 28), 0.035), shirt); cuff.rotation.y = Math.PI; cuff.position.z = 0.012; h.add(cuff);
-    // the coat's cuff strap and its square brass buckle
-    const strapMat = toon(0x564546);
-    const strap = new THREE.Mesh(along(new THREE.CylinderGeometry(0.0545, 0.0545, 0.034, 28), 0.034), strapMat); strap.rotation.y = Math.PI; strap.position.z = 0.075; h.add(strap);
-    const buckle = new THREE.Mesh(new THREE.TorusGeometry(0.013, 0.0024, 6, 4), brass); buckle.rotation.set(Math.PI / 2, Math.PI / 4, 0); buckle.position.set(0, 0.056, 0.092); h.add(buckle);
-    const wrist = new THREE.Mesh(along(new THREE.CapsuleGeometry(0.026, 0.03, 6, 16), 0.05), skin); wrist.scale.set(1.25, 0.8, 1); wrist.position.z = 0.012; h.add(wrist);
-    // palm: a rounded slab, a little domed on the back
-    const palm = new THREE.Mesh(new RoundedBoxGeometry(0.084, 0.03, 0.095, 4, 0.013), skin); palm.position.set(0, 0, -0.055); h.add(palm);
-    const back = new THREE.Mesh(new THREE.SphereGeometry(0.045, 24, 16), skin); back.scale.set(0.95, 0.28, 1.05); back.position.set(0, 0.008, -0.055); h.add(back);
-    // fingers: chains of capsules; bends are per joint, negative curls the finger under
-    const finger = (x: number, lens: number[], bends: number[], r: number, out: THREE.Object3D[] | null) => {
-      let parent: THREE.Object3D = new THREE.Group();
-      parent.position.set(x, -0.002, -0.1);
-      h.add(parent);
-      lens.forEach((len, i) => {
-        const joint = new THREE.Group(); joint.rotation.x = bends[i];
-        parent.add(joint);
-        const rr = r * (1 - i * 0.09);
-        const seg = new THREE.Mesh(along(new THREE.CapsuleGeometry(rr, len, 6, 14), len), skin); seg.scale.set(1.08, 0.92, 1);
-        joint.add(seg);
-        out?.push(joint);
-        const next = new THREE.Group(); next.position.z = -len; joint.add(next);
-        parent = next;
-        if (i === lens.length - 1) {
-          const n = new THREE.Mesh(new THREE.SphereGeometry(rr * 0.8, 12, 8), nail); n.scale.set(1, 0.35, 1.3); n.position.set(0, rr * 0.75, len * 0.25 - rr * 0.3); joint.add(n);
-          if (out) { this.handTip.position.set(0, -rr * 0.5, -rr * 0.6); next.add(this.handTip); }
-        }
-      });
-    };
-    finger(-0.029, [0.046, 0.028, 0.022], [-0.08, -0.12, -0.08], 0.0098, this.handIndex); // index, pointing
-    finger(-0.009, [0.048, 0.03, 0.022], [-1.35, -1.25, -0.9], 0.0102, null); // middle, curled
-    finger(0.011, [0.045, 0.028, 0.021], [-1.45, -1.25, -0.9], 0.0096, null); // ring
-    finger(0.029, [0.036, 0.022, 0.018], [-1.5, -1.2, -0.85], 0.0086, null); // little finger
-    // thumb, tucked along the curled fingers
-    const thumb = new THREE.Group(); thumb.position.set(-0.04, -0.012, -0.03); thumb.rotation.set(-0.35, 0.75, 0.5); h.add(thumb);
-    const t1 = new THREE.Mesh(along(new THREE.CapsuleGeometry(0.0125, 0.04, 6, 14), 0.04), skin); thumb.add(t1);
-    const tj = new THREE.Group(); tj.position.z = -0.04; tj.rotation.set(-0.2, 0.55, 0); thumb.add(tj);
-    const t2 = new THREE.Mesh(along(new THREE.CapsuleGeometry(0.011, 0.028, 6, 14), 0.028), skin); tj.add(t2);
-    const outline = new THREE.ShaderMaterial({
-      side: THREE.BackSide,
-      uniforms: { color: { value: new THREE.Color(0x3a2624) } },
-      vertexShader: "void main(){ vec3 p = position + normal * 0.0011; gl_Position = projectionMatrix * modelViewMatrix * vec4(p, 1.0); }",
-      fragmentShader: "uniform vec3 color; void main(){ gl_FragColor = vec4(color, 1.0); }",
-    });
-    const parts: THREE.Mesh[] = [];
-    h.traverse((o) => { if ((o as THREE.Mesh).isMesh) parts.push(o as THREE.Mesh); });
-    for (const m of parts) { m.castShadow = true; m.add(new THREE.Mesh(m.geometry, outline)); }
-    h.scale.setScalar(1.4);
+    const sleeve = new THREE.Mesh(along(new THREE.CylinderGeometry(0.047, 0.056, 0.6, 28), 0.6), suit); sleeve.rotation.y = Math.PI; sleeve.position.z = 0.05; h.add(sleeve);
+    const cuff = new THREE.Mesh(along(new THREE.CylinderGeometry(0.036, 0.038, 0.04, 28), 0.04), shirt); cuff.rotation.y = Math.PI; cuff.position.z = 0.014; h.add(cuff);
+    const strap = new THREE.Mesh(along(new THREE.CylinderGeometry(0.0545, 0.0545, 0.034, 28), 0.034), strapMat); strap.rotation.y = Math.PI; strap.position.z = 0.08; h.add(strap);
+    const buckle = new THREE.Mesh(new THREE.TorusGeometry(0.013, 0.0024, 6, 4), brass); buckle.rotation.set(Math.PI / 2, Math.PI / 4, 0); buckle.position.set(0, 0.056, 0.097); h.add(buckle);
+    h.traverse((o) => { if ((o as THREE.Mesh).isMesh) o.castShadow = true; });
+    h.scale.setScalar(1.3);
     h.visible = false;
     this.scene.add(h);
+  }
+
+  // A realistic right hand (WebXR generic hand, MIT licence). Its fingers point down -y with the palm to +x;
+  // turn it so the fingers point along -z with the palm down, the wrist at the group's origin.
+  private async loadHand() {
+    const loader = new GLTFLoader();
+    const g = await loader.loadAsync("/intro3d/hand-right.glb");
+    const model = g.scene;
+    const turn = new THREE.Matrix4().makeBasis(V(0, -1, 0), V(0, 0, 1), V(-1, 0, 0)); // model +x (the palm) faces down
+    model.quaternion.setFromRotationMatrix(turn);
+    model.updateMatrixWorld(true);
+    const wrist = new THREE.Vector3();
+    model.getObjectByName("wrist")?.getWorldPosition(wrist);
+    model.position.sub(wrist).add(V(0, 0, -0.004));
+    const skin = new THREE.MeshPhysicalMaterial({ color: 0xeeb497, roughness: 0.52, sheen: 0.5, sheenColor: new THREE.Color(0xf6c2a8), sheenRoughness: 0.55 });
+    model.traverse((o) => {
+      const m = o as THREE.SkinnedMesh;
+      if (m.isMesh) { m.material = skin; m.castShadow = true; m.frustumCulled = false; }
+    });
+    // relax the fingers a little so it reads as a hand at rest, not flat
+    model.updateMatrixWorld(true);
+    const wp = (n: string) => { const v = new THREE.Vector3(); model.getObjectByName(n)?.getWorldPosition(v); return v; };
+    const palmDown = V(0, -1, 0);
+    for (const [f, bend] of [["index-finger", 0.12], ["middle-finger", 0.16], ["ring-finger", 0.2], ["pinky-finger", 0.24]] as const) {
+      const dir = wp(`${f}-tip`).sub(wp(`${f}-phalanx-proximal`)).normalize();
+      const flex = new THREE.Vector3().crossVectors(dir, palmDown).normalize();
+      for (const part of ["phalanx-proximal", "phalanx-intermediate", "phalanx-distal"]) {
+        const b = model.getObjectByName(`${f}-${part}`);
+        if (!b) continue;
+        const q = new THREE.Quaternion(); b.getWorldQuaternion(q);
+        b.quaternion.multiply(new THREE.Quaternion().setFromAxisAngle(flex.clone().applyQuaternion(q.invert()), bend));
+        b.updateMatrixWorld(true);
+      }
+    }
+    this.hand.add(model);
+    // press with the pads of the middle fingers
+    model.getObjectByName("middle-finger-phalanx-intermediate")?.add(this.handTip);
   }
 
   // Put the hand so its fingertip is on `tip`, the arm coming from low and to the right of your view.
@@ -447,14 +434,15 @@ export class IntroWorld {
     const cam = this.camera;
     cam.updateMatrixWorld();
     const right = new THREE.Vector3().setFromMatrixColumn(cam.matrixWorld, 0);
-    const shoulder = cam.position.clone().addScaledVector(right, 0.32).add(V(0, -0.42, 0));
-    const dir = aimAt.clone().sub(shoulder).normalize();
+    const shoulder = cam.position.clone().addScaledVector(right, 0.52).add(V(0, -0.36, 0)); // from the right, so the hand is seen side-on
+    const dir = aimAt.clone().sub(shoulder);
+    dir.y *= 0.35 + 0.4 * curl; // keep the hand nearly level so the fingers rest on the button
+    dir.normalize();
     const m = new THREE.Matrix4().lookAt(new THREE.Vector3(), dir, V(0, 1, 0));
     const q = new THREE.Quaternion().setFromRotationMatrix(m);
     // turn the hand a little onto its side, as a hand reaching across does
-    q.multiply(new THREE.Quaternion().setFromAxisAngle(V(0, 0, 1), 0.28));
+    q.multiply(new THREE.Quaternion().setFromAxisAngle(V(0, 0, 1), 0.32));
     this.hand.quaternion.copy(q);
-    this.handIndex.forEach((j, i) => (j.rotation.x = [-0.08, -0.12, -0.08][i] - curl * [0.15, 0.35, 0.25][i]));
     this.hand.position.set(0, 0, 0);
     this.hand.updateMatrixWorld(true);
     const tipNow = new THREE.Vector3(); this.handTip.getWorldPosition(tipNow);
@@ -766,11 +754,12 @@ export class IntroWorld {
     }
     const time = (now - this.t0) / 1000;
     // looking around follows the mouse, softly
-    this.look.sx += (this.look.x - this.look.sx) * 0.06;
-    this.look.sy += (this.look.y - this.look.sy) * 0.06;
+    this.look.sx += (this.look.x - this.look.sx) * 0.1;
+    this.look.sy += (this.look.y - this.look.sy) * 0.1;
     const c = this.camera, p = this.pose, lw = this.look.weight;
     c.position.copy(p.pos);
-    c.rotation.set(p.pitch - this.look.sy * 0.09 * lw, p.yaw - this.look.sx * 0.16 * lw, p.roll);
+    // the mouse turns your view up to about 25 degrees each way, and 13 up or down
+    c.rotation.set(p.pitch - this.look.sy * 0.22 * lw, p.yaw - this.look.sx * 0.44 * lw, p.roll);
     // gentle life in the hall
     this.rings.forEach((r, i) => (r.rotation.z = time * (i % 2 ? -0.25 : 0.35)));
     if (this.lightWall) this.lightWall.rotation.y = -time * 0.35;

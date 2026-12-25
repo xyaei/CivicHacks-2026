@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import { fetchCategories, fetchCountyDetail, fetchHeatmap, fetchStatesOverview, fetchSummary, prefetchStates, type AreaMedian, type CountyDetail, type StateSummary, type Summary } from "../api";
 import { CountyPanel } from "../ui/CountyPanel";
-import { Panel } from "../ui/bits";
+import { ChargePicker, Panel } from "../ui/bits";
 import { UsMap, countyKey, type AreaValue } from "../ui/UsMap";
 import { bailColor, shortMoney } from "../ui/scale";
 import { shortDate } from "../format";
@@ -20,7 +20,9 @@ const selectCls = "rounded-md border border-[var(--bl-line)] bg-white px-3 py-2 
 
 export function Explore() {
   const [dateRange, setDateRange] = useState("all");
-  const [crime, setCrime] = useState("");
+  const [crimes, setCrimes] = useState<string[]>([]);
+  const crime = crimes.join(","); // the API takes one or more categories separated by commas
+  const crimeLabel = !crimes.length ? "All charges" : crimes.length === 1 ? crimes[0] : `${crimes.length} charges`;
   const [categories, setCategories] = useState<string[]>([]);
   const [states, setStates] = useState<StateSummary[]>([]);
   const [certified, setCertified] = useState<number | null>(null);
@@ -84,7 +86,7 @@ export function Explore() {
   const withBail = withData.reduce((n, s) => n + (s.cases_with_bond ?? 0), 0);
   const tiles: { label: string; value: string; note?: string }[] = selected
     ? [
-        { label: "Cases", value: summary ? summary.total_cases.toLocaleString() : "…", note: crime || "All charges" },
+        { label: "Cases", value: summary ? summary.total_cases.toLocaleString() : "…", note: crimeLabel },
         { label: "Median bail", value: summary ? shortMoney(summary.median_bond) : "…", note: "where bail was set" },
         { label: "Bail set", value: summary ? pct(summary.cases_with_bond, summary.total_cases) : "…", note: summary ? `${summary.cases_with_bond.toLocaleString()} cases` : undefined },
         { label: "Median cash bail", value: summary ? shortMoney(summary.median_cash) : "…" },
@@ -107,17 +109,6 @@ export function Explore() {
             Median bail by state and county, from public court records. Select a state for county detail.
           </p>
         </div>
-        <div className="flex flex-wrap gap-2">
-          <label className="sr-only" htmlFor="range">Dates</label>
-          <select id="range" className={selectCls} value={dateRange} onChange={(e) => setDateRange(e.target.value)}>
-            {RANGES.map((r) => <option key={r.value} value={r.value}>{r.label}</option>)}
-          </select>
-          <label className="sr-only" htmlFor="charge">Charge</label>
-          <select id="charge" className={selectCls} value={crime} onChange={(e) => setCrime(e.target.value)}>
-            <option value="">All charges</option>
-            {categories.map((c) => <option key={c} value={c}>{c}</option>)}
-          </select>
-        </div>
       </div>
 
       <div className="mb-4 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5" data-intro-target="2">
@@ -137,11 +128,19 @@ export function Explore() {
       </div>
 
       <div className="grid gap-5 lg:min-h-0 lg:flex-1 lg:grid-cols-[minmax(0,1fr)_22rem]">
-        <Panel className="p-4 md:p-5 lg:min-h-0" introTarget="0">
+        <Panel className="flex flex-col p-4 md:p-5 lg:min-h-0" introTarget="0">
+          <div className="mb-3 flex flex-wrap items-center gap-2">
+            <label className="sr-only" htmlFor="range">Dates</label>
+            <select id="range" className={selectCls} value={dateRange} onChange={(e) => setDateRange(e.target.value)}>
+              {RANGES.map((r) => <option key={r.value} value={r.value}>{r.label}</option>)}
+            </select>
+            <ChargePicker options={categories} value={crimes} onChange={setCrimes} />
+          </div>
+          <div className="min-h-0 flex-1">
           <UsMap
             stateValues={stateValues}
             selectedState={selected}
-            onSelectState={(s) => { setSelected(s); setCrime(""); }}
+            onSelectState={(s) => setSelected(s)}
             countyValues={countyValues}
             highlightedCounty={hoverCounty}
             onHoverCounty={setHoverCounty}
@@ -149,6 +148,7 @@ export function Explore() {
             onSelectCounty={setCounty}
             minCases={minCases}
           />
+          </div>
         </Panel>
 
         <AnimatePresence mode="wait">
@@ -157,7 +157,7 @@ export function Explore() {
               <Panel className="p-5">
                 <h2 className="text-xl font-bold text-[var(--bl-navy)]">{STATE_NAMES[selected] ?? selected}</h2>
                 <p className="mt-0.5 text-sm text-[var(--bl-ink-2)]">
-                  {crime || "All charges"}
+                  {crimeLabel}
                   {summary?.data_through ? `, records through ${shortDate(summary.data_through)}` : ""}
                 </p>
                 {summary?.most_common_charge && (

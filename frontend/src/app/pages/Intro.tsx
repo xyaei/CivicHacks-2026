@@ -1,3 +1,4 @@
+import { ArrowRight } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { motion, useAnimate, useMotionValue, useSpring, useTransform, type MotionValue } from "motion/react";
 import type { IntroWorld, Rect } from "../intro/world";
@@ -55,12 +56,12 @@ export function Intro({ onDone }: { onDone: () => void }) {
   // Looking around: the view turns toward the pointer; the hand only drifts and tilts.
   const nx = useMotionValue(0);
   const ny = useMotionValue(0);
-  const snx = useSpring(nx, { stiffness: 90, damping: 20, mass: 0.9 });
-  const sny = useSpring(ny, { stiffness: 90, damping: 20, mass: 0.9 });
+  const snx = useSpring(nx, { stiffness: 140, damping: 22, mass: 0.8 });
+  const sny = useSpring(ny, { stiffness: 140, damping: 22, mass: 0.8 });
   const lensR = Math.max(60, Math.min(130, vp.w * 0.08));
   const hs = lensR / HAND.r;
-  const hx = useTransform(snx, (v) => vp.w * 0.6 + v * vp.w * 0.05);
-  const hy = useTransform(sny, (v) => vp.h * 0.52 + v * vp.h * 0.05);
+  const hx = useTransform(snx, (v) => vp.w * 0.6 + v * vp.w * 0.08);
+  const hy = useTransform(sny, (v) => vp.h * 0.52 + v * vp.h * 0.07);
   const tilt = useTransform(snx, (v) => v * 6);
   const handX = useOffset(hx, HAND.cx * hs);
   const handY = useOffset(hy, HAND.cy * hs);
@@ -268,9 +269,10 @@ export function Intro({ onDone }: { onDone: () => void }) {
       <button
         type="button"
         onClick={(e) => { e.stopPropagation(); skip(); }}
-        className="absolute right-4 top-3 z-10 px-1 py-1 text-sm font-semibold text-white/90 [text-shadow:0_1px_3px_rgba(0,0,0,.6)] hover:text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-white"
+        className="group absolute right-4 top-3 z-10 inline-flex items-center gap-1 px-1 py-1 text-sm font-semibold text-white/90 [text-shadow:0_1px_3px_rgba(0,0,0,.6)] hover:text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-white"
       >
         Skip
+        <ArrowRight className="size-4 drop-shadow-[0_1px_2px_rgba(0,0,0,.6)] transition-transform group-hover:translate-x-0.5" aria-hidden />
       </button>
     </div>
   );

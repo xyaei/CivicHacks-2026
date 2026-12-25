@@ -253,7 +253,7 @@ function SignUp({ onDone, onSignIn }: { onDone: (email: string) => void; onSignI
             <motion.span key={i} className="h-1.5 flex-1 rounded-full" animate={{ backgroundColor: s.level >= i ? colors[s.level] : colors[0] }} />
           ))}
         </div>
-        <p className="mt-1 min-h-5 text-xs text-[var(--bl-ink-2)]" aria-live="polite">{s.text || `At least ${min} characters. A few unrelated words works well.`}</p>
+        <p className="mt-1 min-h-5 text-xs text-[var(--bl-ink-2)]" aria-live="polite">{s.text || `At least ${min} characters.`}</p>
       </div>
       <div>
         <PasswordField id="su-confirm" label="Type it again" value={confirm} onChange={setConfirm} autoComplete="new-password" />

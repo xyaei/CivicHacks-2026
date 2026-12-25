@@ -107,16 +107,29 @@ def _category_crime_map() -> dict[str, list[str]]:
     return mapping
 
 
+def crime_categories(crime: Optional[str]) -> list[str]:
+    """One category, or several separated by commas ("Assault,Robbery"); unknown names are ignored."""
+    if not crime:
+        return []
+    out: list[str] = []
+    for part in str(crime).split(","):
+        category = normalize_category(part)
+        if category and category not in out:
+            out.append(category)
+    return out
+
+
 def crime_clause(crime: Optional[str]) -> Optional[dict]:
-    category = normalize_category(crime)
-    if not category:
+    categories = crime_categories(crime)
+    if not categories:
         return None
-    values = _category_crime_map().get(category) or []
+    mapping = _category_crime_map()
+    values = sorted({v for c in categories for v in (mapping.get(c) or [])})
     clauses: list[dict] = []
     if values:
         clauses.append({"crime_committed": {"$in": values}})
         clauses.append({"crime": {"$in": values}})
-    if category == "Other":
+    if "Other" in categories:
         clauses.extend([
             {"crime_committed": {"$in": [None, ""]}},
             {"crime_committed": {"$exists": False}},
@@ -549,7 +562,7 @@ def get_grid(date_range: str, state: str = "MA", crime: Optional[str] = None) ->
     buckets: dict[tuple[str, str], list[float]] = {}
     locations: set[str] = set()
     categories: set[str] = set()
-    wanted = normalize_category(crime)
+    wanted_set = set(crime_categories(crime))
     for row in coll.aggregate(pipeline):
         raw_loc = (row.get("_id") or {}).get("loc") or ""
         location = raw_loc.strip() if code != "MA" else (
@@ -558,7 +571,7 @@ def get_grid(date_range: str, state: str = "MA", crime: Optional[str] = None) ->
         if not location:
             continue
         category = categorize((row.get("_id") or {}).get("crime") or "")
-        if wanted and category != wanted:
+        if wanted_set and category not in wanted_set:
             continue
         bonds = _numeric_bonds(row.get("bonds") or [])
         if not bonds:

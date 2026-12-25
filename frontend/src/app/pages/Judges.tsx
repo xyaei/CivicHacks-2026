@@ -16,7 +16,7 @@ export function Judges({ state: routeState, judge }: { state?: string; judge?: s
   const [names, setNames] = useState<string[] | null>(null);
   const [query, setQuery] = useState("");
   const [listPage, setListPage] = useState(1);
-  const PER = 10;
+  const PER = 12;
 
   useEffect(() => {
     setNames(null);
@@ -139,93 +139,90 @@ export function JudgeProfile({ judge, state, framing = "public" }: { judge: stri
   };
 
   return (
-    <div className="min-w-0 space-y-6">
-      <Panel className="p-5 md:p-6">
-        <div className="flex items-start gap-4">
-          <Monogram name={judge} />
-          <div className="min-w-0 flex-1">
-            <p className="text-sm text-[var(--bl-ink-2)]">{state === "NY" ? "New York" : "Massachusetts"} judge</p>
-            <h2 className="text-2xl font-bold tracking-tight text-[var(--bl-navy)]">{displayName(judge)}</h2>
-          </div>
-        </div>
-        <dl className="mt-5 grid gap-x-8 gap-y-4 border-t border-[#eee7dd] pt-4 sm:grid-cols-[minmax(0,2fr)_minmax(0,1fr)_auto]">
-          <div className="min-w-0">
-            <dt className="text-xs font-medium text-[var(--bl-ink-2)]">Courts</dt>
-            <dd className="mt-1.5 flex flex-wrap gap-1.5">
-              {info && info.courts.length > 0 ? (
-                <>
-                  {info.courts.slice(0, 3).map((c) => (
-                    <span key={c.court} className="inline-flex items-baseline gap-1.5 rounded-md bg-[#f3eee6] px-2 py-1 text-sm text-[var(--bl-ink)]">
-                      {c.court}
-                      <span className="text-xs text-[var(--bl-ink-2)]">{c.cases.toLocaleString()}</span>
-                    </span>
-                  ))}
-                  {(info.court_count ?? info.courts.length) > 3 && (
-                    <span className="rounded-md px-2 py-1 text-sm text-[var(--bl-ink-2)]">+{(info.court_count ?? info.courts.length) - 3} more</span>
-                  )}
-                </>
-              ) : (
-                <span className="text-sm text-[var(--bl-ink-2)]">…</span>
-              )}
-            </dd>
-          </div>
-          <div>
-            <dt className="text-xs font-medium text-[var(--bl-ink-2)]">Records</dt>
-            <dd className="mt-1.5 text-sm text-[var(--bl-ink)]">
-              {info?.first && info?.last ? (
-                <>
-                  <span className="block">{shortDate(info.first)}</span>
-                  <span className="block text-[var(--bl-ink-2)]">to {shortDate(info.last)}</span>
-                </>
-              ) : "…"}
-            </dd>
-          </div>
-          <div>
-            <dt className="text-xs font-medium text-[var(--bl-ink-2)]">Cases</dt>
-            <dd className="mt-1 text-2xl font-semibold tabular-nums text-[var(--bl-navy)]">{cases ? cases.total.toLocaleString() : "…"}</dd>
-          </div>
-        </dl>
-      </Panel>
-
-      <Panel className="p-5 md:p-6">
-        <div className="mb-4 flex items-center gap-1.5">
-          <h3 className="font-semibold">{framing === "self" ? "Your median bail next to other judges" : "Median bail by charge"}</h3>
-          <InfoTip
-            text={
-              framing === "self"
-                ? "Your median bail for each charge, next to other judges in your state. Differences can come from case details these records do not include, such as prior history or flight risk."
-                : "This judge's median bail for each charge, next to other judges in the same state. Differences can come from case details these records do not include, such as prior history or flight risk, so they are not proof of bias on their own."
-            }
-          />
-        </div>
-        <Benchmark rows={rows} minCases={stats?.minCases ?? 10} youLabel={framing === "self" ? "You" : "This judge"} />
-        {comparable.length > 0 && (
-          <div className="mt-5 border-t border-[var(--bl-line)] pt-4">
-            <p className="text-sm text-[var(--bl-ink-2)]">Get a plain-language summary of one comparison:</p>
-            <div className="mt-2 flex flex-wrap gap-2">
-              {comparable.map((r) => (
-                <button
-                  key={r.category}
-                  type="button"
-                  onClick={() => explain(r.category)}
-                  className={`inline-flex items-center gap-1 rounded-full border px-3 py-1 text-xs ${brief?.charge === r.category ? "border-[var(--bl-blue)] bg-[var(--bl-sky)] text-[var(--bl-navy)]" : "border-[var(--bl-line)] hover:border-[var(--bl-blue)]"}`}
-                >
-                  <Sparkles className="size-3" aria-hidden />
-                  {r.category}
-                </button>
-              ))}
+    <div className="min-w-0 space-y-5">
+      <Panel className="p-5">
+        <div className="flex flex-wrap items-center gap-x-6 gap-y-4">
+          <div className="flex min-w-0 items-center gap-4">
+            <Monogram name={judge} />
+            <div className="min-w-0">
+              <p className="text-xs text-[var(--bl-ink-2)]">{state === "NY" ? "New York" : "Massachusetts"} judge</p>
+              <h2 className="truncate text-2xl font-bold tracking-tight text-[var(--bl-navy)]">{displayName(judge)}</h2>
             </div>
-            {brief && <p className="mt-3 rounded-md bg-[#f6f1ea] p-3 text-sm leading-relaxed">{brief.text ?? "Writing a summary…"}</p>}
+          </div>
+          <dl className="ml-auto flex flex-wrap items-stretch gap-2">
+            <Fact label="Cases" value={cases ? cases.total.toLocaleString() : "…"} />
+            <Fact label="Records" value={info?.first && info?.last ? `${shortDate(info.first)}` : "…"} sub={info?.first && info?.last ? `to ${shortDate(info.last)}` : undefined} />
+            <Fact label="Courts" value={info ? String(info.court_count ?? info.courts.length) : "…"} />
+          </dl>
+        </div>
+        {info && info.courts.length > 0 && (
+          <div className="mt-4 flex flex-wrap items-center gap-1.5 border-t border-[#eee7dd] pt-3">
+            <span className="mr-1 text-xs font-medium text-[var(--bl-ink-2)]">Courts</span>
+            {info.courts.slice(0, 4).map((c) => (
+              <span key={c.court} className="inline-flex items-baseline gap-1.5 rounded-md bg-[#f3eee6] px-2 py-0.5 text-sm text-[var(--bl-ink)]">
+                {c.court}
+                <span className="text-xs text-[var(--bl-ink-2)]">{c.cases.toLocaleString()}</span>
+              </span>
+            ))}
+            {(info.court_count ?? info.courts.length) > 4 && (
+              <span className="px-1 text-sm text-[var(--bl-ink-2)]">+{(info.court_count ?? info.courts.length) - 4} more</span>
+            )}
           </div>
         )}
       </Panel>
 
-      <Panel className="p-5 md:p-6">
-        <h3 className="font-semibold">Cases</h3>
-        <p className="mb-3 mt-1 text-sm text-[var(--bl-ink-2)]">Newest first. Defendant names are never shown. Each record can be checked against the blockchain.</p>
-        {cases ? <CaseTable cases={cases.cases} /> : <p className="py-6 text-sm text-[var(--bl-ink-2)]">Loading cases…</p>}
-        {cases && <Pager page={page} total={cases.total} size={cases.page_size} onPage={setPage} />}
-      </Panel>
+      <div className="grid gap-5 xl:grid-cols-[minmax(0,1.05fr)_minmax(0,1fr)]">
+        <Panel className="p-5">
+          <div className="mb-3 flex items-center gap-1.5">
+            <h3 className="font-semibold">{framing === "self" ? "Your median bail next to other judges" : "Median bail by charge"}</h3>
+            <InfoTip
+              text={
+                framing === "self"
+                  ? "Your median bail for each charge, next to other judges in your state. Differences can come from case details these records do not include, such as prior history or flight risk."
+                  : "This judge's median bail for each charge, next to other judges in the same state. Differences can come from case details these records do not include, such as prior history or flight risk, so they are not proof of bias on their own."
+              }
+            />
+          </div>
+          <Benchmark rows={rows} minCases={stats?.minCases ?? 10} youLabel={framing === "self" ? "You" : "This judge"} limit={8} />
+          {comparable.length > 0 && (
+            <div className="mt-4 border-t border-[var(--bl-line)] pt-3">
+              <p className="text-xs text-[var(--bl-ink-2)]">Plain-language summary of one comparison</p>
+              <div className="mt-2 flex flex-wrap gap-1.5">
+                {comparable.slice(0, 6).map((r) => (
+                  <button
+                    key={r.category}
+                    type="button"
+                    onClick={() => explain(r.category)}
+                    className={`inline-flex max-w-full items-center gap-1 truncate rounded-full border px-2.5 py-0.5 text-xs ${brief?.charge === r.category ? "border-[var(--bl-blue)] bg-[var(--bl-sky)] text-[var(--bl-navy)]" : "border-[var(--bl-line)] hover:border-[var(--bl-blue)]"}`}
+                  >
+                    <Sparkles className="size-3 shrink-0" aria-hidden />
+                    <span className="truncate">{r.category}</span>
+                  </button>
+                ))}
+              </div>
+              {brief && <p className="mt-3 rounded-md bg-[#f6f1ea] p-3 text-sm leading-relaxed">{brief.text ?? "Writing a summary…"}</p>}
+            </div>
+          )}
+        </Panel>
+
+        <Panel className="flex min-w-0 flex-col p-5">
+          <h3 className="mb-2 font-semibold">Cases</h3>
+          <div className="min-h-0 flex-1">
+            {cases ? <CaseTable cases={cases.cases} /> : <p className="py-6 text-sm text-[var(--bl-ink-2)]">Loading cases…</p>}
+          </div>
+          {cases && <Pager page={page} total={cases.total} size={cases.page_size} onPage={setPage} />}
+        </Panel>
+      </div>
+    </div>
+  );
+}
+
+function Fact({ label, value, sub }: { label: string; value: string; sub?: string }) {
+  return (
+    <div className="min-w-[8.5rem] rounded-lg bg-[#f6f2ec] px-3 py-2">
+      <dt className="text-[11px] font-medium text-[var(--bl-ink-2)]">{label}</dt>
+      <dd className="text-lg font-semibold leading-tight tabular-nums text-[var(--bl-navy)]">{value}</dd>
+      {sub && <dd className="text-[11px] text-[var(--bl-ink-2)]">{sub}</dd>}
     </div>
   );
 }
