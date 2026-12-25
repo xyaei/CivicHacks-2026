@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { Search, Sparkles } from "lucide-react";
 import { fetchJudgeCases, fetchJudgeProfile, fetchJudgeStats, fetchJudges, fetchOutlierBrief, type JudgeCasesPage, type JudgeProfileInfo, type JudgeStats } from "../api";
 import { shortDate } from "../format";
-import { Benchmark, CaseTable, Pager, Panel, Stat } from "../ui/bits";
+import { Benchmark, CaseTable, InfoTip, Pager, Panel } from "../ui/bits";
 import { go } from "../route";
 import { useLanguage } from "../LanguageContext";
 
@@ -130,7 +130,6 @@ export function JudgeProfile({ judge, state, framing = "public" }: { judge: stri
 
   const rows = stats?.bailComparison ?? [];
   const comparable = rows.filter((r) => r.enoughData);
-  const higher = comparable.filter((r) => (r.your ?? 0) > (r.peers ?? 0)).length;
 
   const explain = (charge: string) => {
     setBrief({ charge, text: null });
@@ -147,29 +146,58 @@ export function JudgeProfile({ judge, state, framing = "public" }: { judge: stri
           <div className="min-w-0 flex-1">
             <p className="text-sm text-[var(--bl-ink-2)]">{state === "NY" ? "New York" : "Massachusetts"} judge</p>
             <h2 className="text-2xl font-bold tracking-tight text-[var(--bl-navy)]">{displayName(judge)}</h2>
-            {info && info.courts.length > 0 && (
-              <p className="mt-1 text-sm text-[var(--bl-ink-2)]">
-                {info.courts.slice(0, 2).map((c) => c.court).join(" · ")}
-                {(info.court_count ?? info.courts.length) > 2 ? ` and ${(info.court_count ?? info.courts.length) - 2} more` : ""}
-                {info.first && info.last ? ` · ${shortDate(info.first)} to ${shortDate(info.last)}` : ""}
-              </p>
-            )}
           </div>
         </div>
-        <div className="mt-5 grid grid-cols-2 gap-6 sm:grid-cols-3">
-          <Stat value={cases ? cases.total.toLocaleString() : "…"} label="Cases" />
-          <Stat value={stats ? String(comparable.length) : "…"} label="Charges with enough cases to compare" />
-          <Stat value={stats ? `${higher} of ${comparable.length}` : "…"} label="Where bail is above other judges" />
-        </div>
+        <dl className="mt-5 grid gap-x-8 gap-y-4 border-t border-[#eee7dd] pt-4 sm:grid-cols-[minmax(0,2fr)_minmax(0,1fr)_auto]">
+          <div className="min-w-0">
+            <dt className="text-xs font-medium text-[var(--bl-ink-2)]">Courts</dt>
+            <dd className="mt-1.5 flex flex-wrap gap-1.5">
+              {info && info.courts.length > 0 ? (
+                <>
+                  {info.courts.slice(0, 3).map((c) => (
+                    <span key={c.court} className="inline-flex items-baseline gap-1.5 rounded-md bg-[#f3eee6] px-2 py-1 text-sm text-[var(--bl-ink)]">
+                      {c.court}
+                      <span className="text-xs text-[var(--bl-ink-2)]">{c.cases.toLocaleString()}</span>
+                    </span>
+                  ))}
+                  {(info.court_count ?? info.courts.length) > 3 && (
+                    <span className="rounded-md px-2 py-1 text-sm text-[var(--bl-ink-2)]">+{(info.court_count ?? info.courts.length) - 3} more</span>
+                  )}
+                </>
+              ) : (
+                <span className="text-sm text-[var(--bl-ink-2)]">…</span>
+              )}
+            </dd>
+          </div>
+          <div>
+            <dt className="text-xs font-medium text-[var(--bl-ink-2)]">Records</dt>
+            <dd className="mt-1.5 text-sm text-[var(--bl-ink)]">
+              {info?.first && info?.last ? (
+                <>
+                  <span className="block">{shortDate(info.first)}</span>
+                  <span className="block text-[var(--bl-ink-2)]">to {shortDate(info.last)}</span>
+                </>
+              ) : "…"}
+            </dd>
+          </div>
+          <div>
+            <dt className="text-xs font-medium text-[var(--bl-ink-2)]">Cases</dt>
+            <dd className="mt-1 text-2xl font-semibold tabular-nums text-[var(--bl-navy)]">{cases ? cases.total.toLocaleString() : "…"}</dd>
+          </div>
+        </dl>
       </Panel>
 
       <Panel className="p-5 md:p-6">
-        <h3 className="font-semibold">{framing === "self" ? "Your median bail next to other judges" : "Median bail by charge"}</h3>
-        <p className="mb-4 mt-1 text-sm text-[var(--bl-ink-2)]">
-          {framing === "self"
-            ? "For your own review. These records leave out prior history, flight risk and personal circumstances, which often explain differences."
-            : "Differences can come from case details these records do not include, such as prior history or flight risk, so they are not proof of bias on their own."}
-        </p>
+        <div className="mb-4 flex items-center gap-1.5">
+          <h3 className="font-semibold">{framing === "self" ? "Your median bail next to other judges" : "Median bail by charge"}</h3>
+          <InfoTip
+            text={
+              framing === "self"
+                ? "Your median bail for each charge, next to other judges in your state. Differences can come from case details these records do not include, such as prior history or flight risk."
+                : "This judge's median bail for each charge, next to other judges in the same state. Differences can come from case details these records do not include, such as prior history or flight risk, so they are not proof of bias on their own."
+            }
+          />
+        </div>
         <Benchmark rows={rows} minCases={stats?.minCases ?? 10} youLabel={framing === "self" ? "You" : "This judge"} />
         {comparable.length > 0 && (
           <div className="mt-5 border-t border-[var(--bl-line)] pt-4">

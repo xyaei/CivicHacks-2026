@@ -188,8 +188,10 @@ export interface StateSummary {
 }
 
 /** Every state's totals, plus how many records are certified on Solana (null when unknown). */
-export async function fetchStatesOverview(dateRange: string): Promise<{ states: StateSummary[]; certified: number | null }> {
-  const data = await request(`/analytics/states?date_range=${encodeURIComponent(dateRange)}`);
+export async function fetchStatesOverview(dateRange: string, crime?: string | null): Promise<{ states: StateSummary[]; certified: number | null }> {
+  const q = new URLSearchParams({ date_range: dateRange });
+  if (crime) q.set("crime", crime);
+  const data = await request(`/analytics/states?${q.toString()}`);
   return { states: Array.isArray(data?.states) ? data.states : [], certified: typeof data?.certified === "number" ? data.certified : null };
 }
 

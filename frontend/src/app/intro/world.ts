@@ -203,9 +203,11 @@ export class IntroWorld {
   private beam!: THREE.Mesh;
   holo: THREE.Mesh[] = [];
   private holoGlow: THREE.Mesh[] = [];
-  private holoBase = 1;
+  private holoBase = 0.8;
+  private holoOn = false;
   private clouds: THREE.Sprite[] = [];
-  private lightWall!: THREE.Mesh;
+  private lightWall!: THREE.Object3D;
+  private streaks: THREE.ShaderMaterial[] = [];
   private hand = new THREE.Group();
   private handTip = new THREE.Object3D();
   private handIndex: THREE.Object3D[] = [];
@@ -478,7 +480,7 @@ export class IntroWorld {
     const leanTo = p.pos.clone().addScaledVector(toward, 0.42).add(V(0, -0.05, 0));
     const view = this.aimAngles(V(target.x - 0.35, target.y + 0.05, target.z - 1.1), leanTo); // turn toward the button
     this.hand.visible = true;
-    await this.run(0.7, (t) => {
+    await this.run(0.55, (t) => {
       const e = t < 0.5 ? 2 * t * t : 1 - (-2 * t + 2) ** 2 / 2;
       p.pos.lerpVectors(this.lean.from, leanTo, e);
       p.yaw = lerp(this.lean.yaw, view.yaw, e);
@@ -494,7 +496,7 @@ export class IntroWorld {
     const p = this.pose, at = p.pos.clone(), yaw = p.yaw, pitch = p.pitch;
     const stand = this.lean.from.clone().add(V(-0.25, 0, 0.35));
     const graphs = this.aimAngles(V(0, FLOOR + 2.9, -1.6), stand);
-    await this.run(1.0, (t) => {
+    await this.run(0.8, (t) => {
       const e = t < 0.5 ? 2 * t * t : 1 - (-2 * t + 2) ** 2 / 2;
       p.pos.lerpVectors(at, stand, e);
       p.yaw = lerp(yaw, graphs.yaw, e);
@@ -572,21 +574,48 @@ export class IntroWorld {
     const MED = V(0, FLOOR + 0.012, -0.75), MED_R = 3.72;
     const rim = new THREE.Mesh(new THREE.RingGeometry(MED_R - 0.07, MED_R + 0.03, 128), new THREE.MeshBasicMaterial({ color: 0x8cc4ff, transparent: true, opacity: 0.95, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false, side: THREE.DoubleSide }));
     rim.rotation.x = -Math.PI / 2; rim.position.copy(MED); s.add(rim);
-    const bc = document.createElement("canvas"); bc.width = 1024; bc.height = 256;
-    const bg = bc.getContext("2d")!;
-    for (let i = 0; i < 1024; i += 2) {
-      const beam = Math.max(0, Math.sin(i * 0.11) * 0.5 + Math.sin(i * 0.037 + 1.3) * 0.5);
-      const a = 0.12 + 0.88 * beam ** 3;
-      const gr = bg.createLinearGradient(0, 256, 0, 0);
-      gr.addColorStop(0, `rgba(150,205,255,${a})`); gr.addColorStop(0.35, `rgba(110,170,255,${a * 0.55})`); gr.addColorStop(1, "rgba(90,150,255,0)");
-      bg.fillStyle = gr; bg.fillRect(i, 0, 2, 256);
-    }
-    const beamTex = new THREE.CanvasTexture(bc); beamTex.wrapS = THREE.RepeatWrapping; beamTex.repeat.set(3, 1);
-    this.lightWall = new THREE.Mesh(
-      new THREE.CylinderGeometry(MED_R, MED_R, 2.6, 160, 1, true),
-      new THREE.MeshBasicMaterial({ map: beamTex, transparent: true, opacity: 0.85, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false, side: THREE.DoubleSide }),
-    );
-    this.lightWall.position.set(MED.x, FLOOR + 1.3, MED.z); s.add(this.lightWall);
+    // swirling streaks of blue light spiralling up round the floor, each brightest at its head and fading at its tail
+    this.lightWall = new THREE.Group();
+    this.lightWall.position.set(MED.x, FLOOR, MED.z);
+    s.add(this.lightWall);
+    const streakMat = (core: number, width: number) => new THREE.ShaderMaterial({
+      transparent: true, depthWrite: false, blending: THREE.NormalBlending, side: THREE.DoubleSide, toneMapped: false,
+      uniforms: { time: { value: 0 }, core: { value: core }, phase: { value: 0 }, color: { value: new THREE.Color(0x2f86ff) }, hot: { value: new THREE.Color(0xd4ecff) } },
+      vertexShader: "varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }",
+      fragmentShader: `uniform float time; uniform float core; uniform float phase; uniform vec3 color; uniform vec3 hot; varying vec2 vUv;
+        void main(){
+          float u = vUv.x;
+          float body = pow(sin(3.14159 * u), 1.4);
+          float head = fract(time * 0.22 + phase);
+          float d = u - head; d = d - floor(d + 0.5);
+          float flare = exp(-pow(d / 0.07, 2.0));
+          float across = pow(1.0 - abs(vUv.y - 0.5) * 2.0, ${width.toFixed(1)});
+          float a = (0.55 * body + 0.9 * flare * body) * across * core;
+          gl_FragColor = vec4(mix(color, hot, flare * 0.8), clamp(a, 0.0, 1.0));
+        }`,
+    });
+    this.streaks = [];
+    const spiral = (r0: number, r1: number, h0: number, h1: number, turns: number, start: number, tilt: number) => {
+      const pts: THREE.Vector3[] = [];
+      for (let k = 0; k <= 120; k++) {
+        const t = k / 120, a = start + t * turns * Math.PI * 2, r = lerp(r0, r1, t);
+        const p = V(Math.cos(a) * r, lerp(h0, h1, t), Math.sin(a) * r);
+        p.y += Math.sin(a) * tilt; // a little tilt, so the loops sit at angles like a whirl
+        pts.push(p);
+      }
+      return new THREE.CatmullRomCurve3(pts);
+    };
+    const loops: [number, number, number, number, number, number, number][] = [
+      [3.75, 3.2, 0.15, 2.9, 1.4, 0, 0.35],
+      [3.5, 3.6, 0.5, 3.4, 1.2, 2.2, -0.45],
+      [3.85, 3.0, 0.05, 2.2, 1.6, 4.1, 0.25],
+    ];
+    loops.forEach(([r0, r1, h0, h1, turns, start, tilt], i) => {
+      const curve = spiral(r0, r1, h0, h1, turns, start, tilt);
+      const core = new THREE.Mesh(new THREE.TubeGeometry(curve, 360, 0.05, 8, false), streakMat(1.0, 0.6));
+      const haze = new THREE.Mesh(new THREE.TubeGeometry(curve, 360, 0.2, 8, false), streakMat(0.3, 2.0));
+      [core, haze].forEach((m) => { (m.material as THREE.ShaderMaterial).uniforms.phase.value = i * 0.37; this.lightWall.add(m); this.streaks.push(m.material as THREE.ShaderMaterial); });
+    });
 
     // the projector on the floor and its beam, under the holograms
     const ringMat = (o: number) => new THREE.MeshBasicMaterial({ color: 0x8fb2ff, transparent: true, opacity: o, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false, side: THREE.DoubleSide });
@@ -604,11 +633,15 @@ export class IntroWorld {
 
   // Holograms are drawn on canvases so they carry the real map and charts.
   setHolograms(draw: { map: (g: CanvasRenderingContext2D, w: number, h: number) => void }) {
+    // called again once the map outline has loaded: replace the panels drawn before it
+    const keep = this.holo.length ? (this.holo[0].material as THREE.MeshBasicMaterial).opacity : null;
+    this.holo.forEach((h) => { this.scene.remove(h); (h.material as THREE.MeshBasicMaterial).map?.dispose(); });
+    this.holo = []; this.holoGlow = [];
     const glow = radialTex("rgba(90,150,255,.7)", "rgba(120,165,255,0)");
     const panel = (w: number, h: number, paint: (g: CanvasRenderingContext2D, W: number, H: number) => void) =>
       canvasTex(Math.round(w * 400), Math.round(h * 400), (g) => {
         const W = g.canvas.width, H = g.canvas.height;
-        g.fillStyle = "rgba(12,30,86,.97)"; g.fillRect(0, 0, W, H);
+        g.fillStyle = "rgba(64,128,226,.92)"; g.fillRect(0, 0, W, H);
         g.strokeStyle = "rgba(150,205,255,1)"; g.lineWidth = 8; g.strokeRect(3, 3, W - 6, H - 6);
         g.fillStyle = "rgba(220,232,255,.9)"; g.fillRect(28, 26, W * 0.28, 10);
         paint(g, W, H);
@@ -634,12 +667,13 @@ export class IntroWorld {
       }],
     ];
     for (const [w, h, x, y, z, ry, paint] of specs) {
-      const m = new THREE.Mesh(new THREE.PlaneGeometry(w, h), new THREE.MeshBasicMaterial({ map: panel(w, h, paint), transparent: true, opacity: this.holoBase, depthWrite: false, side: THREE.DoubleSide, toneMapped: false }));
+      const m = new THREE.Mesh(new THREE.PlaneGeometry(w, h), new THREE.MeshBasicMaterial({ map: panel(w, h, paint), transparent: true, opacity: this.holoOn ? this.holoBase : 0, depthWrite: false, side: THREE.DoubleSide, toneMapped: false }));
       m.position.set(x, y, z); m.rotation.y = ry;
       m.renderOrder = 10; // drawn after the window glass behind it, so the glass never shows on top
-      const gl = new THREE.Mesh(new THREE.PlaneGeometry(w * 1.5, h * 1.6), new THREE.MeshBasicMaterial({ map: glow, transparent: true, opacity: 0.4, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false }));
+      const gl = new THREE.Mesh(new THREE.PlaneGeometry(w * 1.5, h * 1.6), new THREE.MeshBasicMaterial({ map: glow, transparent: true, opacity: this.holoOn ? 0.4 : 0, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false }));
       gl.position.set(0, 0, -0.05); gl.renderOrder = 9; m.add(gl);
       this.scene.add(m); this.holo.push(m); this.holoGlow.push(gl);
+      if (keep !== null) { (m.material as THREE.MeshBasicMaterial).opacity = keep; (gl.material as THREE.MeshBasicMaterial).opacity = keep * 0.5; }
     }
   }
 
@@ -693,7 +727,8 @@ export class IntroWorld {
     c.rotation.set(p.pitch - this.look.sy * 0.09 * lw, p.yaw - this.look.sx * 0.16 * lw, p.roll);
     // gentle life in the hall
     this.rings.forEach((r, i) => (r.rotation.z = time * (i % 2 ? -0.25 : 0.35)));
-    if (this.lightWall) { this.lightWall.rotation.y = time * 0.12; (this.lightWall.material as THREE.MeshBasicMaterial).opacity = 0.72 + 0.13 * Math.sin(time * 1.7); }
+    if (this.lightWall) this.lightWall.rotation.y = -time * 0.35;
+    this.streaks.forEach((m) => (m.uniforms.time.value = time));
     this.clouds.forEach((c, i) => (c.position.x += 0.012 + (i % 3) * 0.004));
     this.holo.forEach((h, i) => (h.position.y += Math.sin(time * 1.3 + i) * 0.0009));
     (this.motes.geometry.attributes.position as THREE.BufferAttribute).array.forEach((_, i, a) => {
@@ -784,21 +819,22 @@ export class IntroWorld {
     const steps: Parameters<IntroWorld["walk"]>[0] = [];
     // strides to the foot of the stairs
     const z0 = this.pose.pos.z, zFoot = STAIR_FRONT + 0.35, n = 6;
-    for (let i = 1; i <= n; i++) steps.push({ to: V(0, EYE, lerp(z0, zFoot, i / n)), dur: i === 1 ? 0.45 : 0.36, look: V(0, 4.4, DOOR_Z), pitch: -0.05 * (i / n) });
+    for (let i = 1; i <= n; i++) steps.push({ to: V(0, EYE, lerp(z0, zFoot, i / n)), dur: i === 1 ? 0.38 : 0.3, look: V(0, 4.4, DOOR_Z), pitch: -0.05 * (i / n) });
     // one stair per step, looking down at the stairs a little; a stumble on the fourth
     for (let i = 0; i < STAIRS; i++) {
       const top = (i + 1) * STAIR_R, z = STAIR_FRONT - i * STAIR_T - STAIR_T / 2;
-      steps.push({ to: V(0, top + EYE, z), dur: i === 3 ? 0.66 : 0.38, kind: i === 3 ? "stumble" : "stair", look: door, pitch: -0.16 });
+      steps.push({ to: V(0, top + EYE, z), dur: i === 3 ? 0.55 : 0.32, kind: i === 3 ? "stumble" : "stair", look: door, pitch: -0.16 });
     }
     // a calm pace onto the landing, slowing at the doors
-    steps.push({ to: V(0, LAND + EYE, STOP_Z), dur: 0.5, look: door, pitch: 0.02 });
+    steps.push({ to: V(0, LAND + EYE, STOP_Z), dur: 0.42, look: door, pitch: 0.02 });
     await this.walk(steps);
   }
 
   async openDoors() {
+    this.holoOn = true;
     const seam = this.seam.material as THREE.MeshBasicMaterial;
-    await this.run(0.22, (t) => (seam.opacity = t));
-    await this.run(1.25, (t) => {
+    await this.run(0.16, (t) => (seam.opacity = t));
+    await this.run(1.0, (t) => {
       const k = t < 0.5 ? 2 * t * t : 1 - (-2 * t + 2) ** 2 / 2;
       this.doorL.rotation.y = 2.35 * k;
       this.doorR.rotation.y = -2.35 * k;
@@ -811,6 +847,10 @@ export class IntroWorld {
       (this.motes.material as THREE.PointsMaterial).opacity = 0.8 * glow;
       this.doorLight.intensity = 60 * glow;
       seam.opacity = 1 - smooth(0.2, 1, t);
+      // the graphs light up in the hall as the doors part
+      const show = smooth(0.25, 0.95, t);
+      this.holo.forEach((h) => ((h.material as THREE.MeshBasicMaterial).opacity = this.holoBase * show));
+      this.holoGlow.forEach((g) => ((g.material as THREE.MeshBasicMaterial).opacity = 0.4 * show));
     });
   }
 
@@ -823,20 +863,20 @@ export class IntroWorld {
     const pts = [...path.map(([x, z]) => V(x, y(z), z)), final];
     const ahead = V(0, FLOOR + 2.6, -4);
     const looks = pts.map((_, i) => (i < 3 ? ahead : target));
-    await this.walk(pts.map((p, i) => ({ to: p, dur: i === pts.length - 1 ? 0.6 : i < 3 ? 0.36 : 0.42, look: looks[i], pitch: 0 })));
+    await this.walk(pts.map((p, i) => ({ to: p, dur: i === pts.length - 1 ? 0.5 : i < 3 ? 0.3 : 0.35, look: looks[i], pitch: 0 })));
   }
 
   // The hand lands on the touch panel: it lights up, the projector flares, the holograms sharpen.
   async press() {
     const beam = this.beam.material as THREE.MeshBasicMaterial;
     const target = this.buttonPoint().add(V(0, 0.065, 0));
-    await this.run(0.9, (t) => {
+    await this.run(0.7, (t) => {
       const push = bump(t, 0.18, 0.1);
       if (this.hand.visible) this.placeHand(target.clone().add(V(0, -0.014 * push, 0)), target, push);
       this.buttonMats.forEach((m, i) => (m.emissiveIntensity = this.buttonBase[i] * (1 + 3 * bump(t, 0.25, 0.25))));
       beam.opacity = 0.22 + 0.5 * bump(t, 0.35, 0.3) + 0.08 * t;
       this.rings.forEach((r) => r.scale.setScalar(1 + 0.12 * bump(t, 0.3, 0.25)));
-      this.holo.forEach((h) => ((h.material as THREE.MeshBasicMaterial).opacity = lerp(this.holoBase, 1, smooth(0.1, 0.8, t))));
+      this.holo.forEach((h) => ((h.material as THREE.MeshBasicMaterial).opacity = lerp(this.holoBase, 0.9, smooth(0.1, 0.8, t))));
       this.holoGlow.forEach((g) => ((g.material as THREE.MeshBasicMaterial).opacity = 0.4 + 0.5 * smooth(0.1, 0.8, t)));
     });
   }

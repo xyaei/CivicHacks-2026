@@ -42,13 +42,13 @@ export function Explore() {
     fetchCategories().then(setCategories).catch(() => setCategories([]));
   }, []);
   useEffect(() => {
-    fetchStatesOverview(dateRange)
+    fetchStatesOverview(dateRange, crime || null)
       .then((o) => {
         setStates(o.states); setCertified(o.certified);
-        if (dateRange === "all") prefetchStates(o.states.filter((x) => x.total_cases > 0).map((x) => x.state));
+        if (dateRange === "all" && !crime) prefetchStates(o.states.filter((x) => x.total_cases > 0).map((x) => x.state));
       })
       .catch(() => setStates([]));
-  }, [dateRange]);
+  }, [dateRange, crime]);
   useEffect(() => {
     setSummary(null);
     setAreas([]);
@@ -113,14 +113,14 @@ export function Explore() {
             {RANGES.map((r) => <option key={r.value} value={r.value}>{r.label}</option>)}
           </select>
           <label className="sr-only" htmlFor="charge">Charge</label>
-          <select id="charge" className={selectCls} value={crime} onChange={(e) => setCrime(e.target.value)} disabled={!selected}>
+          <select id="charge" className={selectCls} value={crime} onChange={(e) => setCrime(e.target.value)}>
             <option value="">All charges</option>
             {categories.map((c) => <option key={c} value={c}>{c}</option>)}
           </select>
         </div>
       </div>
 
-      <div className="mb-4 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
+      <div className="mb-4 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5" data-intro-target="2">
         {tiles.map((t, i) => (
           <motion.div
             key={`${selected ?? "all"}-${t.label}`}
@@ -227,15 +227,6 @@ export function Explore() {
                   ))}
                   {!withData.length && <li className="py-4 text-sm text-[var(--bl-ink-2)]">Loading states…</li>}
                 </ul>
-              </Panel>
-              <Panel className="mt-4 p-5 text-sm text-[var(--bl-ink-2)]" introTarget="2">
-                <p>
-                  Each state's records come from a different source, so compare medians and rates, not totals. Massachusetts is a sample of court
-                  records; New York is the state's full pretrial dataset for 2023 to 2025.
-                </p>
-                <p className="mt-3">
-                  These records do not include prior history or flight risk, so a difference between places is not proof of unfair treatment.
-                </p>
               </Panel>
             </motion.aside>
           )}

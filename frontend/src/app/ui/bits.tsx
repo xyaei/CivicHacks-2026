@@ -1,4 +1,5 @@
-import { motion, useReducedMotion } from "motion/react";
+import { useState } from "react";
+import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { ShieldCheck, ShieldAlert, Clock, ExternalLink } from "lucide-react";
 import type { ChargeComparison, JudgeCase, VerifyStatus } from "../api";
 import { explorerTxUrl } from "../api";
@@ -150,5 +151,39 @@ export function Pager({ page, total, size, onPage }: { page: number; total: numb
         </button>
       </div>
     </div>
+  );
+}
+
+/** A small (i) button that shows a short note on hover, focus or tap. */
+export function InfoTip({ text }: { text: string }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <span className="relative inline-flex" onMouseEnter={() => setOpen(true)} onMouseLeave={() => setOpen(false)}>
+      <button
+        type="button"
+        aria-label="What this shows"
+        aria-expanded={open}
+        onClick={() => setOpen((o) => !o)}
+        onFocus={() => setOpen(true)}
+        onBlur={() => setOpen(false)}
+        className="inline-flex size-[18px] items-center justify-center rounded-full border border-[var(--bl-line)] text-[11px] font-semibold italic leading-none text-[var(--bl-ink-2)] transition-colors hover:border-[var(--bl-navy)] hover:text-[var(--bl-navy)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--bl-navy)]"
+      >
+        i
+      </button>
+      <AnimatePresence>
+        {open && (
+          <motion.span
+            role="tooltip"
+            initial={{ opacity: 0, y: 4 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: 4 }}
+            transition={{ duration: 0.15 }}
+            className="absolute left-1/2 top-full z-30 mt-2 w-64 -translate-x-1/2 rounded-md bg-[var(--bl-navy)] px-3 py-2 text-xs leading-snug text-white shadow-lg"
+          >
+            {text}
+          </motion.span>
+        )}
+      </AnimatePresence>
+    </span>
   );
 }

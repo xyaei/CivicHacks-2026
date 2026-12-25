@@ -206,16 +206,20 @@ def judges(
 
 
 @router.get("/states")
-def states(response: Response, date_range: str = Query("all", description="30d | 90d | 6m | 1y | 2y | all")):
+def states(
+    response: Response,
+    date_range: str = Query("all", description="30d | 90d | 6m | 1y | 2y | all"),
+    crime: str | None = Query(None, description="Crime category"),
+):
     try:
-        states = get_state_summaries(date_range)
+        states = get_state_summaries(date_range, crime)
     except Exception:
         # The database is down: answer from what we have, but don't let the CDN keep it.
         response.headers["Cache-Control"] = "no-store"
         states = [{"state": code, "total_cases": 0, "median_bond": None} for code in ("MA", "NY", "PA")]
     # Massachusetts has a CSV snapshot, so it still shows when the database is unavailable.
     for row in states:
-        if row["state"] == "MA" and not row.get("total_cases"):
+        if row["state"] == "MA" and not row.get("total_cases") and not crime:
             csv_summary = get_summary_from_csv(date_range)
             row.update(
                 total_cases=csv_summary.get("total_cases", 0),

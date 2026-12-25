@@ -584,11 +584,11 @@ def get_grid(date_range: str, state: str = "MA", crime: Optional[str] = None) ->
 
 
 @ttl_cache(600)
-def get_state_summaries(date_range: str = "all") -> list[dict]:
-    """Median bail and case counts for each loaded state."""
+def get_state_summaries(date_range: str = "all", crime: Optional[str] = None) -> list[dict]:
+    """Median bail and case counts for each loaded state, optionally for one charge category."""
     out = []
     for code in ("MA", "NY", "PA"):
-        summary = get_summary(date_range, code)
+        summary = get_summary(date_range, code, crime)
         out.append({
             "state": code,
             "total_cases": summary.get("total_cases", 0),
