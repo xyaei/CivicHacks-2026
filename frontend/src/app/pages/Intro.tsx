@@ -4,8 +4,6 @@ import type { IntroWorld, Rect } from "../intro/world";
 
 // The hand holding the glass (2180 x 1854 px, arm off to the bottom right) and its lens.
 const HAND = { w: 2180, h: 1854, cx: 212, cy: 217, r: 181 };
-// The hand that presses the button (720 x 802 px) and its fingertip.
-const PRESS = { w: 720, h: 802, tipX: 682, tipY: 150 };
 
 type Phase = "loading" | "idle" | "walking" | "inside" | "leaving";
 
@@ -27,7 +25,6 @@ export function Intro({ onDone }: { onDone: () => void }) {
   const world = useRef<IntroWorld | null>(null);
   const started = useRef(false);
   const [rects, setRects] = useState<Rect[] | null>(null);
-  const [press, setPress] = useState<{ x: number; y: number } | null>(null);
 
   const finish = useCallback(() => {
     try { sessionStorage.setItem("bl_intro_seen", "1"); } catch { /* storage can be blocked */ }
@@ -103,12 +100,9 @@ export function Intro({ onDone }: { onDone: () => void }) {
     setPhase("inside");
 
     // your hand comes up and presses the button
-    setPress(w.buttonOnScreen());
-    await new Promise((r) => requestAnimationFrame(() => r(null)));
-    await animate("[data-press]", { x: [-vp.w * 0.22, 0], y: [vp.h * 0.45, 0], opacity: [0, 1] }, { duration: 0.8, ease: [0.2, 0.8, 0.3, 1] });
-    await animate("[data-press]", { x: [0, 3, 0], y: [0, 7, 0] }, { duration: 0.32, ease: "easeInOut" });
+    await w.reach();
     await w.press();
-    animate("[data-press]", { x: -vp.w * 0.1, y: vp.h * 0.4, opacity: 0 }, { duration: 0.7, ease: "easeIn" });
+    await w.retract();
 
     // the holograms leave the hall and become the page's panels
     setRects(w.panelRects());
@@ -148,7 +142,6 @@ export function Intro({ onDone }: { onDone: () => void }) {
   }, [go, skip]);
 
   const idle = phase === "idle";
-  const ps = (vp.w * 0.36) / PRESS.w;
 
   return (
     <div
@@ -165,19 +158,6 @@ export function Intro({ onDone }: { onDone: () => void }) {
 
       {/* brightness that blooms as the doors open and as you walk through */}
       <motion.div data-exposure initial={{ opacity: 0 }} className="pointer-events-none absolute inset-0" style={{ background: "radial-gradient(circle at 50% 45%, #ffffff 0%, #fff6e2 40%, rgba(255,240,210,.75) 100%)" }} />
-
-      {/* the hand that presses the button, its fingertip on the button */}
-      {press && (
-        <motion.img
-          data-press
-          src="/intro3d/press-hand.webp"
-          alt=""
-          initial={{ opacity: 0 }}
-          draggable={false}
-          className="pointer-events-none absolute max-w-none select-none"
-          style={{ left: press.x - PRESS.tipX * ps, top: press.y - PRESS.tipY * ps, width: PRESS.w * ps, height: PRESS.h * ps }}
-        />
-      )}
 
       {/* the holograms, now on the page, moving into the dashboard */}
       <motion.div data-header initial={{ y: -90 }} className="absolute inset-x-0 top-0 flex h-16 items-center gap-2 px-[3.6%] text-lg font-bold text-white" style={{ background: "var(--bl-header)" }}>

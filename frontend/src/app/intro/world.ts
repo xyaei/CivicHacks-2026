@@ -5,6 +5,7 @@ import * as THREE from "three";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { MeshoptDecoder } from "three/examples/jsm/libs/meshopt_decoder.module.js";
 import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
+import { RoundedBoxGeometry } from "three/examples/jsm/geometries/RoundedBoxGeometry.js";
 
 const V = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z);
 const smooth = (a: number, b: number, v: number) => { const t = Math.min(1, Math.max(0, (v - a) / (b - a))); return t * t * (3 - 2 * t); };
@@ -186,7 +187,7 @@ export class IntroWorld {
   private vt = 0;
   private last = performance.now();
   private w = 1; private h = 1;
-  pose: Pose = { pos: V(0, EYE, 24), yaw: 0, pitch: 0.2, roll: 0 };
+  pose: Pose = { pos: V(0, EYE, 19.5), yaw: 0, pitch: 0.2, roll: 0 };
   look = { x: 0, y: 0, sx: 0, sy: 0, weight: 1 };
   lens = { on: true, x: 0, y: 0, r: 100, zoom: 1.9 };
   private doorL = new THREE.Object3D();
@@ -202,7 +203,10 @@ export class IntroWorld {
   private beam!: THREE.Mesh;
   holo: THREE.Mesh[] = [];
   private holoGlow: THREE.Mesh[] = [];
-  private holoBase = 0.6;
+  private holoBase = 0.9;
+  private hand = new THREE.Group();
+  private handTip = new THREE.Object3D();
+  private handIndex: THREE.Object3D[] = [];
 
   constructor(canvas: HTMLCanvasElement) {
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: "high-performance" });
@@ -221,7 +225,8 @@ export class IntroWorld {
     this.buildGrounds();
     this.buildDoorway();
     this.buildHall();
-    this.aim(V(0, 5.6, DOOR_Z), 0);
+    this.buildHand();
+    this.aim(V(0, 6.1, DOOR_Z), 0);
     this.ready = this.loadModel();
   }
 
@@ -256,14 +261,16 @@ export class IntroWorld {
         }
       }
       if (/marble/i.test(name)) mat.envMapIntensity = 1.6;
-      if (/^Touch button/.test(o.name)) {
+      // the arched glass reads as dark blue glass rather than a see-through gap
+      if (/Blue architectural glass/.test(name)) { mat.opacity = Math.max(mat.opacity, 0.82); mat.color.multiplyScalar(0.6); }
+      if (/^Touch_?button/.test(o.name)) {
         const own = mat.clone();
         m.material = own;
         this.buttonMats.push(own);
         this.buttonBase.push(own.emissiveIntensity);
       }
     });
-    const find = (n: string) => root.getObjectByName(n);
+    const find = (n: string) => root.getObjectByName(n) ?? root.getObjectByName(n.replace(/ /g, "_"));
     this.doorL = find("Door_L_Hinge") ?? this.doorL;
     this.doorR = find("Door_R_Hinge") ?? this.doorR;
     this.button = find("Touch button glowing concentric disc") ?? this.button;
@@ -329,6 +336,123 @@ export class IntroWorld {
     for (const sx of [-1, 1]) { const p = new THREE.PointLight(0xffc888, 3, 5, 2); p.position.set(sx * 2.3, 3.7, 9.9); s.add(p); }
   }
 
+
+  // ---------- your right hand, as a 3D model ----------
+  // Palm down, pointing along -z, with the index finger out. The group's origin is the wrist.
+  private buildHand() {
+    const skin = new THREE.MeshPhysicalMaterial({ color: 0xe6b394, roughness: 0.52, sheen: 0.6, sheenColor: new THREE.Color(0xffc9b0), sheenRoughness: 0.6 });
+    const nail = new THREE.MeshStandardMaterial({ color: 0xf2cdbd, roughness: 0.3 });
+    const suit = new THREE.MeshStandardMaterial({ color: 0x1a2236, roughness: 0.82 });
+    const shirt = new THREE.MeshStandardMaterial({ color: 0xf4f1ea, roughness: 0.7 });
+    const brass = new THREE.MeshStandardMaterial({ color: 0xc8a35a, metalness: 0.9, roughness: 0.3 });
+    const h = this.hand;
+    const along = (geo: THREE.BufferGeometry, len: number) => { geo.rotateX(-Math.PI / 2); geo.translate(0, 0, -len / 2); return geo; };
+    // sleeve, cuff and cufflink, wrist
+    const sleeve = new THREE.Mesh(along(new THREE.CylinderGeometry(0.047, 0.056, 0.6, 28), 0.6), suit); sleeve.rotation.y = Math.PI; sleeve.position.z = 0.045; h.add(sleeve);
+    const cuff = new THREE.Mesh(along(new THREE.CylinderGeometry(0.037, 0.039, 0.035, 28), 0.035), shirt); cuff.rotation.y = Math.PI; cuff.position.z = 0.012; h.add(cuff);
+    const link = new THREE.Mesh(new THREE.CylinderGeometry(0.006, 0.006, 0.004, 16), brass); link.rotation.z = Math.PI / 2; link.position.set(-0.038, 0, 0.03); h.add(link);
+    const wrist = new THREE.Mesh(along(new THREE.CapsuleGeometry(0.026, 0.03, 6, 16), 0.05), skin); wrist.scale.set(1.25, 0.8, 1); wrist.position.z = 0.012; h.add(wrist);
+    // palm: a rounded slab, a little domed on the back
+    const palm = new THREE.Mesh(new RoundedBoxGeometry(0.084, 0.03, 0.095, 4, 0.013), skin); palm.position.set(0, 0, -0.055); h.add(palm);
+    const back = new THREE.Mesh(new THREE.SphereGeometry(0.045, 24, 16), skin); back.scale.set(0.95, 0.28, 1.05); back.position.set(0, 0.008, -0.055); h.add(back);
+    // fingers: chains of capsules; bends are per joint, negative curls the finger under
+    const finger = (x: number, lens: number[], bends: number[], r: number, out: THREE.Object3D[] | null) => {
+      let parent: THREE.Object3D = new THREE.Group();
+      parent.position.set(x, -0.002, -0.1);
+      h.add(parent);
+      lens.forEach((len, i) => {
+        const joint = new THREE.Group(); joint.rotation.x = bends[i];
+        parent.add(joint);
+        const rr = r * (1 - i * 0.09);
+        const seg = new THREE.Mesh(along(new THREE.CapsuleGeometry(rr, len, 6, 14), len), skin); seg.scale.set(1.08, 0.92, 1);
+        joint.add(seg);
+        out?.push(joint);
+        const next = new THREE.Group(); next.position.z = -len; joint.add(next);
+        parent = next;
+        if (i === lens.length - 1) {
+          const n = new THREE.Mesh(new THREE.SphereGeometry(rr * 0.8, 12, 8), nail); n.scale.set(1, 0.35, 1.3); n.position.set(0, rr * 0.75, len * 0.25 - rr * 0.3); joint.add(n);
+          if (out) { this.handTip.position.set(0, -rr * 0.5, -rr * 0.6); next.add(this.handTip); }
+        }
+      });
+    };
+    finger(-0.029, [0.046, 0.028, 0.022], [-0.08, -0.12, -0.08], 0.0098, this.handIndex); // index, pointing
+    finger(-0.009, [0.048, 0.03, 0.022], [-1.35, -1.25, -0.9], 0.0102, null); // middle, curled
+    finger(0.011, [0.045, 0.028, 0.021], [-1.45, -1.25, -0.9], 0.0096, null); // ring
+    finger(0.029, [0.036, 0.022, 0.018], [-1.5, -1.2, -0.85], 0.0086, null); // little finger
+    // thumb, tucked along the curled fingers
+    const thumb = new THREE.Group(); thumb.position.set(-0.04, -0.012, -0.03); thumb.rotation.set(-0.35, 0.75, 0.5); h.add(thumb);
+    const t1 = new THREE.Mesh(along(new THREE.CapsuleGeometry(0.0125, 0.04, 6, 14), 0.04), skin); thumb.add(t1);
+    const tj = new THREE.Group(); tj.position.z = -0.04; tj.rotation.set(-0.2, 0.55, 0); thumb.add(tj);
+    const t2 = new THREE.Mesh(along(new THREE.CapsuleGeometry(0.011, 0.028, 6, 14), 0.028), skin); tj.add(t2);
+    h.traverse((o) => { if ((o as THREE.Mesh).isMesh) { o.castShadow = true; o.receiveShadow = true; } });
+    h.scale.setScalar(1.4);
+    h.visible = false;
+    this.scene.add(h);
+  }
+
+  // Put the hand so its fingertip is on `tip`, the arm coming from low and to the right of your view.
+  private placeHand(tip: THREE.Vector3, aimAt: THREE.Vector3, curl: number) {
+    const cam = this.camera;
+    cam.updateMatrixWorld();
+    const right = new THREE.Vector3().setFromMatrixColumn(cam.matrixWorld, 0);
+    const shoulder = cam.position.clone().addScaledVector(right, 0.32).add(V(0, -0.42, 0));
+    const dir = aimAt.clone().sub(shoulder).normalize();
+    const m = new THREE.Matrix4().lookAt(new THREE.Vector3(), dir, V(0, 1, 0));
+    const q = new THREE.Quaternion().setFromRotationMatrix(m);
+    // turn the hand a little onto its side, as a hand reaching across does
+    q.multiply(new THREE.Quaternion().setFromAxisAngle(V(0, 0, 1), 0.28));
+    this.hand.quaternion.copy(q);
+    this.handIndex.forEach((j, i) => (j.rotation.x = [-0.08, -0.12, -0.08][i] - curl * [0.15, 0.35, 0.25][i]));
+    this.hand.position.set(0, 0, 0);
+    this.hand.updateMatrixWorld(true);
+    const tipNow = new THREE.Vector3(); this.handTip.getWorldPosition(tipNow);
+    this.hand.position.copy(tip).sub(tipNow);
+  }
+
+  private buttonPoint() {
+    const v = new THREE.Vector3(); this.button.getWorldPosition(v); return v;
+  }
+  private handStart(target: THREE.Vector3) {
+    const cam = this.camera;
+    const right = new THREE.Vector3().setFromMatrixColumn(cam.matrixWorld, 0);
+    const fwd = new THREE.Vector3(); cam.getWorldDirection(fwd);
+    return cam.position.clone().addScaledVector(right, 0.42).addScaledVector(fwd, 0.25).add(V(0, -0.55, 0)).lerp(target, 0.05);
+  }
+
+  // You lean in toward the stand and your hand comes up from below the view onto the button.
+  private lean = { from: new THREE.Vector3(), yaw: 0, pitch: 0 };
+  async reach() {
+    const target = this.buttonPoint().add(V(0, 0.065, 0));
+    const p = this.pose;
+    this.lean = { from: p.pos.clone(), yaw: p.yaw, pitch: p.pitch };
+    const toward = target.clone().sub(p.pos).setY(0).normalize();
+    const leanTo = p.pos.clone().addScaledVector(toward, 0.42).add(V(0, -0.05, 0));
+    const view = this.aimAngles(V(target.x - 0.35, target.y + 0.05, target.z - 1.1), leanTo); // turn toward the button
+    this.hand.visible = true;
+    await this.run(0.7, (t) => {
+      const e = t < 0.5 ? 2 * t * t : 1 - (-2 * t + 2) ** 2 / 2;
+      p.pos.lerpVectors(this.lean.from, leanTo, e);
+      p.yaw = lerp(this.lean.yaw, view.yaw, e);
+      p.pitch = lerp(this.lean.pitch, view.pitch, e);
+      const k = 1 - (1 - smooth(0.15, 1, t)) ** 3;
+      this.placeHand(this.handStart(target).lerp(target, k), target, 0);
+    });
+  }
+
+  // ...and drops back out of view as you straighten up.
+  async retract() {
+    const target = this.buttonPoint().add(V(0, 0.065, 0));
+    const p = this.pose, at = p.pos.clone(), yaw = p.yaw, pitch = p.pitch;
+    await this.run(0.55, (t) => {
+      const e = smooth(0, 1, t);
+      p.pos.lerpVectors(at, this.lean.from, e * 0.6);
+      p.yaw = lerp(yaw, this.lean.yaw, e * 0.6);
+      p.pitch = lerp(pitch, this.lean.pitch, e * 0.6);
+      this.placeHand(target.clone().lerp(this.handStart(target), t * t), target, 0);
+    });
+    this.hand.visible = false;
+  }
+
   // ---------- light from the doorway ----------
   private buildDoorway() {
     const s = this.scene;
@@ -339,6 +463,10 @@ export class IntroWorld {
     this.seam = new THREE.Mesh(new THREE.PlaneGeometry(DOOR_W, DOOR_H), new THREE.MeshBasicMaterial({ color: 0xfff6e0, transparent: true, opacity: 0, toneMapped: false }));
     this.seam.position.set(0, DOOR_H / 2 + 0.04, -0.35);
     g.add(this.seam);
+    // a dark panel behind the arched glass over the doors, which also closes the gap above the leaves
+    const transom = new THREE.Mesh(new THREE.PlaneGeometry(3.9, 2.2), new THREE.MeshStandardMaterial({ color: 0x0c1630, roughness: 0.45, metalness: 0.25, side: THREE.DoubleSide }));
+    transom.position.set(0, 4.316 - LAND + 1.1, -0.15);
+    g.add(transom);
     // light spilling out of the doorway and down the stairs
     const spillMat = (o: number) => new THREE.ShaderMaterial({
       transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide,
@@ -404,12 +532,12 @@ export class IntroWorld {
 
   // Holograms are drawn on canvases so they carry the real map and charts.
   setHolograms(draw: { map: (g: CanvasRenderingContext2D, w: number, h: number) => void }) {
-    const glow = radialTex("rgba(120,165,255,.55)", "rgba(120,165,255,0)");
+    const glow = radialTex("rgba(90,150,255,.7)", "rgba(120,165,255,0)");
     const panel = (w: number, h: number, paint: (g: CanvasRenderingContext2D, W: number, H: number) => void) =>
       canvasTex(Math.round(w * 400), Math.round(h * 400), (g) => {
         const W = g.canvas.width, H = g.canvas.height;
-        g.fillStyle = "rgba(40,78,170,.34)"; g.fillRect(0, 0, W, H);
-        g.strokeStyle = "rgba(210,228,255,.95)"; g.lineWidth = 6; g.strokeRect(3, 3, W - 6, H - 6);
+        g.fillStyle = "rgba(12,30,86,.78)"; g.fillRect(0, 0, W, H);
+        g.strokeStyle = "rgba(150,205,255,1)"; g.lineWidth = 8; g.strokeRect(3, 3, W - 6, H - 6);
         g.fillStyle = "rgba(220,232,255,.9)"; g.fillRect(28, 26, W * 0.28, 10);
         paint(g, W, H);
       }, false);
@@ -418,12 +546,12 @@ export class IntroWorld {
       [3.0, 1.95, 0, y0 + 3.05, -1.9, 0.12, (g, W, H) => draw.map(g, W, H)],
       [1.9, 1.37, -2.75, y0 + 2.7, -1.2, 0.42, (g, W, H) => {
         const hs = [0.32, 0.5, 0.42, 0.72, 0.6, 0.85];
-        hs.forEach((v, i) => { g.fillStyle = "rgba(170,198,255,.95)"; g.fillRect(50 + i * (W - 100) / 6, H - 40 - v * (H - 110), (W - 100) / 6 - 18, v * (H - 110)); });
+        hs.forEach((v, i) => { g.fillStyle = "rgba(120,195,255,1)"; g.fillRect(50 + i * (W - 100) / 6, H - 40 - v * (H - 110), (W - 100) / 6 - 18, v * (H - 110)); });
       }],
       [1.85, 1.72, 2.85, y0 + 2.95, -1.6, -0.1, (g, W, H) => {
         const r = Math.min(W, H) * 0.3, cx = W / 2, cy = H / 2 + 14;
-        g.lineWidth = r * 0.42; g.strokeStyle = "rgba(170,198,255,.35)"; g.beginPath(); g.arc(cx, cy, r, 0, Math.PI * 2); g.stroke();
-        g.strokeStyle = "rgba(200,220,255,.95)"; g.beginPath(); g.arc(cx, cy, r, -Math.PI / 2, Math.PI * 0.9); g.stroke();
+        g.lineWidth = r * 0.42; g.strokeStyle = "rgba(120,170,255,.4)"; g.beginPath(); g.arc(cx, cy, r, 0, Math.PI * 2); g.stroke();
+        g.strokeStyle = "rgba(140,215,255,1)"; g.beginPath(); g.arc(cx, cy, r, -Math.PI / 2, Math.PI * 0.9); g.stroke();
       }],
       [1.3, 0.85, -4.6, y0 + 3.9, -3.2, 0.55, (g, W, H) => {
         g.strokeStyle = "rgba(200,220,255,.9)"; g.lineWidth = 6; g.beginPath();
@@ -580,22 +708,22 @@ export class IntroWorld {
     const door = V(0, 3.0, DOOR_Z);
     const steps: Parameters<IntroWorld["walk"]>[0] = [];
     // strides to the foot of the stairs
-    const z0 = this.pose.pos.z, zFoot = STAIR_FRONT + 0.35, n = 10;
-    for (let i = 1; i <= n; i++) steps.push({ to: V(0, EYE, lerp(z0, zFoot, i / n)), dur: i === 1 ? 0.55 : 0.43, look: V(0, 4.4, DOOR_Z), pitch: -0.05 * (i / n) });
+    const z0 = this.pose.pos.z, zFoot = STAIR_FRONT + 0.35, n = 6;
+    for (let i = 1; i <= n; i++) steps.push({ to: V(0, EYE, lerp(z0, zFoot, i / n)), dur: i === 1 ? 0.45 : 0.36, look: V(0, 4.4, DOOR_Z), pitch: -0.05 * (i / n) });
     // one stair per step, looking down at the stairs a little; a stumble on the fourth
     for (let i = 0; i < STAIRS; i++) {
       const top = (i + 1) * STAIR_R, z = STAIR_FRONT - i * STAIR_T - STAIR_T / 2;
-      steps.push({ to: V(0, top + EYE, z), dur: i === 3 ? 0.85 : 0.48, kind: i === 3 ? "stumble" : "stair", look: door, pitch: -0.16 });
+      steps.push({ to: V(0, top + EYE, z), dur: i === 3 ? 0.66 : 0.38, kind: i === 3 ? "stumble" : "stair", look: door, pitch: -0.16 });
     }
     // a calm pace onto the landing, slowing at the doors
-    steps.push({ to: V(0, LAND + EYE, STOP_Z), dur: 0.65, look: door, pitch: 0.02 });
+    steps.push({ to: V(0, LAND + EYE, STOP_Z), dur: 0.5, look: door, pitch: 0.02 });
     await this.walk(steps);
   }
 
   async openDoors() {
     const seam = this.seam.material as THREE.MeshBasicMaterial;
-    await this.run(0.35, (t) => (seam.opacity = t));
-    await this.run(1.7, (t) => {
+    await this.run(0.22, (t) => (seam.opacity = t));
+    await this.run(1.25, (t) => {
       const k = t < 0.5 ? 2 * t * t : 1 - (-2 * t + 2) ** 2 / 2;
       this.doorL.rotation.y = 2.35 * k;
       this.doorR.rotation.y = -2.35 * k;
@@ -611,8 +739,8 @@ export class IntroWorld {
 
   // Through the doorway, a look into the hall, then a turn to the records stand on the right.
   async enter() {
-    const target = V(1.0, FLOOR + 2.1, -1.6); // between the holograms and the stand
-    const final = V(KIOSK.x - 1.05, FLOOR + EYE, KIOSK.z + 2.05);
+    const target = V(3.3, FLOOR + 1.9, -1.6); // the stand ahead and to the right, the holograms on the left
+    const final = V(KIOSK.x - 0.75, FLOOR + EYE, KIOSK.z + 1.15); // a step back from the stand; you lean in to press
     const fade = this.run(1.4, (t) => {
       this.spill.forEach((m) => {
         if (m.material instanceof THREE.ShaderMaterial) m.material.uniforms.strength.value = 1 - smooth(0.4, 1, t);
@@ -620,18 +748,21 @@ export class IntroWorld {
       });
     });
     const y = (z: number) => (z > DOOR_Z ? LAND : FLOOR) + EYE;
-    const path: [number, number][] = [[0, 10.4], [0, 9.6], [0.25, 8.9], [0.9, 8.35]];
+    const path: [number, number][] = [[0, 10.4], [0, 9.6], [0.25, 8.9], [0.8, 8.25], [1.4, 7.6]];
     const pts = [...path.map(([x, z]) => V(x, y(z), z)), final];
     const ahead = V(0, FLOOR + 2.6, -4);
     const looks = pts.map((_, i) => (i < 3 ? ahead : target));
-    await this.walk(pts.map((p, i) => ({ to: p, dur: i === pts.length - 1 ? 0.75 : i < 3 ? 0.44 : 0.52, look: looks[i], pitch: 0 })));
+    await this.walk(pts.map((p, i) => ({ to: p, dur: i === pts.length - 1 ? 0.6 : i < 3 ? 0.36 : 0.42, look: looks[i], pitch: 0 })));
     await fade;
   }
 
   // The hand lands on the touch panel: it lights up, the projector flares, the holograms sharpen.
   async press() {
     const beam = this.beam.material as THREE.MeshBasicMaterial;
+    const target = this.buttonPoint().add(V(0, 0.065, 0));
     await this.run(0.9, (t) => {
+      const push = bump(t, 0.18, 0.1);
+      if (this.hand.visible) this.placeHand(target.clone().add(V(0, -0.014 * push, 0)), target, push);
       this.buttonMats.forEach((m, i) => (m.emissiveIntensity = this.buttonBase[i] * (1 + 3 * bump(t, 0.25, 0.25))));
       beam.opacity = 0.22 + 0.5 * bump(t, 0.35, 0.3) + 0.08 * t;
       this.rings.forEach((r) => r.scale.setScalar(1 + 0.12 * bump(t, 0.3, 0.25)));
