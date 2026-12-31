@@ -39,7 +39,7 @@ async function startWatcher({ chain, cases, batches, syncState, mode = "batch", 
     const skip = change.operationType === "update" && onlySyncFieldsChanged(change.updateDescription);
     const doc = change.fullDocument;
     if (!skip && doc) {
-      const reviewed = await reviewChangedRecord(doc, { cases, mode });
+      const reviewed = await reviewChangedRecord(doc, { cases, batches, mode });
       if (reviewed) log(`${doc.record_id || "MA-" + doc.id}: ${reviewed}`);
       else if (mode === "single" && doc.solana_status !== "certified") {
         log(`${doc.record_id || "MA-" + doc.id}: ${await syncRecord(doc, { chain, cases })}`);

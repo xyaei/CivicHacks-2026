@@ -5,7 +5,8 @@
 // deployed program does not change.
 //
 // Storage: the batch keeps its leaf hashes, in order, as one hex string, plus the record
-// ids. A record keeps only its batch id and position. Proofs are rebuilt from the leaves
+// ids, transaction and hash version. A record keeps only its batch id, position, record
+// version and certification time. Proofs are rebuilt from the leaves
 // when someone verifies (a few milliseconds), so they cost no storage per record.
 //
 // Crash safety: the batch (its leaves) is saved in MongoDB BEFORE the chain
@@ -16,6 +17,7 @@ const { HASH_VERSION, hashRecord, recordIdFor } = require("./recordHash");
 const { buildTree } = require("./merkle");
 const { STATUS, isAlreadyInUse, pendingFilter } = require("./sync");
 const { findCase } = require("./verify");
+const { BATCH_LEVEL_FIELDS } = require("./certificate");
 
 const MAX_LEAVES = Number(process.env.MERKLE_BATCH_SIZE || 4096);
 
@@ -104,18 +106,16 @@ async function finishBatch(batch, { chain, cases, batches }) {
     updates.push([
       { _id: doc._id },
       {
+        // The transaction, leaf hash and hash version live on the batch (see certificate.js).
         $set: {
           solana_status: STATUS.CERTIFIED,
-          solana_mode: "merkle",
           solana_batch_id: batch._id,
           solana_merkle_index: i,
-          solana_hash: hash,
-          hash_version: HASH_VERSION,
-          solana_tx: tx,
           solana_certified_at: certifiedAt,
           solana_record_version: doc.record_version || 1,
         },
         $unset: {
+          ...Object.fromEntries(BATCH_LEVEL_FIELDS.map((f) => [f, ""])),
           solana_error: "",
           solana_onchain_hash: "",
           solana_merkle_proof: "",
@@ -166,6 +166,7 @@ async function certifyPending({ chain, cases, batches, maxLeaves = MAX_LEAVES, m
       record_ids: records.map((r) => r.record_id),
       leaf_hashes: records.map((r) => r.hash).join(""),
       size: records.length,
+      hash_version: HASH_VERSION,
       status: "pending",
       created_at: new Date(),
     };

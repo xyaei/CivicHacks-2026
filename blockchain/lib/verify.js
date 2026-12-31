@@ -2,6 +2,7 @@
 const { matchingVersion, hashRecord, recordIdFor } = require("./recordHash");
 const { buildTree, rootFromProof } = require("./merkle");
 const { explorerTx } = require("./config");
+const { certificateFor, isMerkle } = require("./certificate");
 
 const RECORD_ID = /^[A-Za-z]{1,4}-[A-Za-z0-9._-]{1,64}$/;
 
@@ -57,9 +58,11 @@ async function verifyRecord(recordId, { chain, cases, batches }) {
   if (!isValidRecordId(recordId)) return { record_id: recordId, status: "invalid_id" };
   const doc = cases ? await findCase(cases, recordId) : null;
   const base = { record_id: recordId };
-  if (doc && doc.solana_tx) Object.assign(base, { transaction: doc.solana_tx, explorer: explorerTx(doc.solana_tx) });
+  // the transaction is on the record (older and single-mode records) or on its batch
+  const cert = doc ? await certificateFor(doc, { batches, recordId }) : null;
+  if (cert && cert.transaction) Object.assign(base, { transaction: cert.transaction, explorer: explorerTx(cert.transaction) });
 
-  if (doc && doc.solana_mode === "merkle" && doc.solana_batch_id) {
+  if (doc && isMerkle(doc) && doc.solana_batch_id) {
     const entry = await safeFetch(chain, doc.solana_batch_id);
     const computed = hashRecord(doc);
     const found = await proofFor(doc, batches);
@@ -79,7 +82,7 @@ async function verifyRecord(recordId, { chain, cases, batches }) {
     if (entry.authority !== chain.walletKey) return { ...out, status: "untrusted" };
     if (!found) return { ...out, status: "mismatch", detail: "batch record missing from the database" };
     const root = rootFromProof(computed, found.proof);
-    return { ...out, status: root === entry.recordHash ? "verified" : "mismatch", hash_version: doc.hash_version };
+    return { ...out, status: root === entry.recordHash ? "verified" : "mismatch", hash_version: cert.hash_version };
   }
 
   const entry = await safeFetch(chain, recordId);

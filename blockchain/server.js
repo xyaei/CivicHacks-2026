@@ -13,6 +13,7 @@ const { connectDb } = require("./lib/db");
 const { syncRecord, STATUS } = require("./lib/sync");
 const { certifyPending } = require("./lib/batch");
 const { verifyRecord, findCase, isValidRecordId } = require("./lib/verify");
+const { certificateFor, isMerkle } = require("./lib/certificate");
 const { startWatcher } = require("./lib/watcher");
 const { requireApiKey, requireExperimental } = require("./lib/auth");
 const experimental = require("./lib/experimentalRoutes");
@@ -85,8 +86,9 @@ app.get(
     const recordId = req.params.record_id;
     if (!isValidRecordId(recordId)) return res.status(400).json({ error: "record id must look like MA-12345 or NY-..." });
     const doc = dbHandles ? await findCase(dbHandles.cases, recordId) : null;
-    let tx = doc && doc.solana_tx;
-    if (!tx && !(doc && doc.solana_mode === "merkle")) {
+    const cert = doc ? await certificateFor(doc, { batches: dbHandles.batches, recordId }) : null;
+    let tx = cert && cert.transaction;
+    if (!tx && !isMerkle(doc)) {
       try {
         if (await chain.fetchEntry(recordId)) tx = await chain.findCreationTx(recordId);
       } catch (_) {}
@@ -130,13 +132,14 @@ app.post(
       return res.json({ record_id: recordId, ...(await verifyRecord(recordId, { chain, cases: dbHandles.cases, batches: dbHandles.batches })) });
     }
     const status = await syncRecord(doc, { chain, cases: dbHandles.cases });
-    const fresh = await dbHandles.cases.findOne({ _id: doc._id }, { projection: { solana_hash: 1, solana_tx: 1, solana_error: 1 } });
+    const fresh = await dbHandles.cases.findOne({ _id: doc._id });
+    const cert = await certificateFor(fresh, { batches: dbHandles.batches, recordId });
     res.json({
       record_id: recordId,
       status,
-      hash: fresh.solana_hash,
-      transaction: fresh.solana_tx,
-      explorer: fresh.solana_tx ? explorerTx(fresh.solana_tx) : undefined,
+      hash: cert.hash,
+      transaction: cert.transaction,
+      explorer: cert.transaction ? explorerTx(cert.transaction) : undefined,
       error: fresh.solana_error,
     });
   })

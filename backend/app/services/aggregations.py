@@ -7,6 +7,7 @@ import statistics
 import time
 from typing import Optional
 
+from app.services.certificates import fill_transactions
 from app.cache import ttl_cache
 from app.db import bail_collection
 from app.services.common import MIN_CASES_FOR_MEDIAN, days_for, window_start
@@ -639,27 +640,30 @@ def get_recent_record_ids(limit: int = 10) -> list[str]:
 
 def lookup_case(record_id: str) -> dict | None:
     coll = _require_collection()
-    projection = {"_id": 0, "id": 1, "record_id": 1, "solana_tx": 1, "solana_status": 1, "file_date": 1}
+    projection = {"_id": 0, "id": 1, "record_id": 1, "solana_tx": 1, "solana_batch_id": 1, "solana_status": 1, "file_date": 1}
     doc = coll.find_one({"record_id": record_id}, projection)
-    if doc or not str(record_id).startswith("MA-"):
-        return doc
-    try:
-        return coll.find_one({"$and": [_LEGACY_MA, {"id": int(str(record_id)[3:])}]}, projection)
-    except ValueError:
-        return None
+    if not doc and str(record_id).startswith("MA-"):
+        try:
+            doc = coll.find_one({"$and": [_LEGACY_MA, {"id": int(str(record_id)[3:])}]}, projection)
+        except ValueError:
+            doc = None
+    return fill_transactions(coll, [doc])[0] if doc else None
 
 
 def get_audit_feed(limit: int = 10) -> list[dict]:
     """Newest certified records. Only real transactions are returned; never a hash in their place."""
     coll = _require_collection()
-    docs = (
+    # the transaction is on the record (older records) or on its batch; a few extra rows cover
+    # any whose batch cannot be read, so the feed is still never padded with a guess
+    docs = list(
         coll.find(
-            {"solana_status": "certified", "solana_tx": {"$nin": [None, ""]}},
+            {"solana_status": "certified"},
             {"_id": 0, "id": 1, "record_id": 1, "solana_tx": 1, "solana_certified_at": 1, "solana_batch_id": 1},
         )
         .sort([("solana_certified_at", -1)])
-        .limit(limit)
+        .limit(limit * 2 + 5)
     )
+    docs = [d for d in fill_transactions(coll, docs) if d.get("solana_tx")][:limit]
     return [
         {
             "record_id": record_id_of(d),

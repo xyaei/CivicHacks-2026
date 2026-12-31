@@ -315,9 +315,11 @@ Version 1 hashes: record ID, case number, court division, judge, charge, bond an
 
 ### Merkle batches (default)
 
-Writing one Solana account per record costs rent for every case. Instead the worker groups pending records into a batch (up to 4,096), builds a Merkle tree of their hashes and writes only the root, using the same `log_record` instruction with the batch ID. Each record keeps its proof in MongoDB. To verify, recompute the record hash, walk the proof up to the root and compare with the root on chain. Leaves and inner nodes use different prefixes so a node can't pass as a record.
+Writing one Solana account per record costs rent for every case. Instead the worker groups pending records into a batch (up to 4,096), builds a Merkle tree of their hashes and writes only the root, using the same `log_record` instruction with the batch ID. The batch stores its leaf hashes in order, its transaction and its hash version once; each record keeps only its status, batch ID, position, record version and certification time (`blockchain/lib/certificate.js`, `backend/app/services/certificates.py`), and its proof is rebuilt from the leaves when someone verifies. To verify, recompute the record hash, walk the proof up to the root and compare with the root on chain. Leaves and inner nodes use different prefixes so a node can't pass as a record.
 
 No contract change or redeploy is needed. Records certified one by one earlier still verify. A new version of a record (a court correction) is certified again in the next batch and the old proof is kept in `solana_history`. A change without a new version shows as a mismatch, which is the point. Set `SYNC_MODE=single` for the old one account per record behaviour.
+
+Records certified before the batch kept these parts still carry their own copy, which reads the same. `python backend/pipeline/slim_certificates.py` (preview; add `--apply`) moves them onto the batch after checking every record against its batch, which frees about 80 MB on the full dataset.
 
 ### Program
 

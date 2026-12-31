@@ -5,6 +5,7 @@ const { reviewChangedRecord } = require("../lib/sync");
 const { verifyRecord } = require("../lib/verify");
 const { hashRecord, recordIdFor } = require("../lib/recordHash");
 const { fakeCollection, fakeChain } = require("./fakes");
+const { certificateFor } = require("../lib/certificate");
 
 const ma = (id, extra = {}) => ({ id, case_number: `C${id}`, court_division: "Lowell District Court", bond: 1000 * id, file_date: "2025-01-06", ...extra });
 const ny = (caseId, extra = {}) => ({ record_id: `NY-${caseId}`, state: "NY", case_number: caseId, bond: 5000, file_date: "2025-03-01", ...extra });
@@ -21,7 +22,7 @@ test("records from every state go into one batch with one chain write", async ()
   assert.equal(env.chain.sends, 1);
   for (const doc of env.cases.store) {
     assert.equal(doc.solana_status, "certified");
-    assert.equal(doc.solana_mode, "merkle");
+    assert.equal((await certificateFor(doc, env)).mode, "merkle");
     const v = await verifyRecord(recordIdFor(doc), env);
     assert.equal(v.status, "verified", recordIdFor(doc));
   }
@@ -76,7 +77,7 @@ test("a record edited directly in the database is flagged, not re-certified", as
   await certifyPending(env);
   await env.cases.updateOne({ id: 1 }, { $set: { bond: 999999 } });
   const doc = await env.cases.findOne({ id: 1 });
-  assert.equal(await reviewChangedRecord(doc, { cases: env.cases, mode: "batch" }), "mismatch");
+  assert.equal(await reviewChangedRecord(doc, { cases: env.cases, batches: env.batches, mode: "batch" }), "mismatch");
   assert.equal((await verifyRecord("MA-1", env)).status, "mismatch");
 });
 
@@ -86,7 +87,7 @@ test("a revised record (new record_version) gets a new proof and keeps the old o
   const firstBatch = env.cases.store[0].solana_batch_id;
   await env.cases.updateOne({ id: 1 }, { $set: { bond: 7000, record_version: 2 } });
   const doc = await env.cases.findOne({ id: 1 });
-  assert.equal(await reviewChangedRecord(doc, { cases: env.cases, mode: "batch" }), "pending");
+  assert.equal(await reviewChangedRecord(doc, { cases: env.cases, batches: env.batches, mode: "batch" }), "pending");
   await certifyPending(env);
   const after = env.cases.store[0];
   assert.notEqual(after.solana_batch_id, firstBatch);
@@ -116,7 +117,7 @@ test("record changed between tree build and chain write is left pending, then ce
   env.chain.logRecord = real;
   const [second] = await certifyPending(env);
   assert.equal(second.certified, 1);
-  assert.equal(hashRecord(env.cases.store[1]), env.cases.store[1].solana_hash);
+  assert.equal(hashRecord(env.cases.store[1]), (await certificateFor(env.cases.store[1], env)).hash);
 });
 
 test("compact storage: no proof on records, leaves stored once per batch", async () => {

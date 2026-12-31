@@ -2,6 +2,7 @@
 // Safe to run again on the same record: it checks the chain before writing,
 // so a record that was written but never saved to MongoDB gets repaired, not stuck.
 const { HASH_VERSION, hashRecord, matchingVersion, recordIdFor } = require("./recordHash");
+const { certificateFor } = require("./certificate");
 
 const STATUS = {
   PENDING: "pending",
@@ -127,13 +128,18 @@ function onlySyncFieldsChanged(updateDescription) {
 // A new record_version (set by the ingestion pipeline) is a legitimate revision: in batch
 // mode it is queued for a new proof and the old one is kept in solana_history. A change
 // without a new version, or any change in single mode, is flagged as a mismatch.
-async function reviewChangedRecord(doc, { cases, mode }) {
-  if (doc.solana_status !== STATUS.CERTIFIED || !doc.solana_hash) return null;
-  if (matchingVersion(doc, doc.solana_hash) !== null) return null; // content unchanged
+async function reviewChangedRecord(doc, { cases, batches, mode }) {
+  if (doc.solana_status !== STATUS.CERTIFIED) return null;
+  // the certified hash is on the record (older and single-mode records) or in its batch
+  const cert = await certificateFor(doc, { batches });
+  if (!cert || !cert.hash) return null;
+  if (matchingVersion(doc, cert.hash) !== null) return null; // content unchanged
   const revised = (doc.record_version || 1) > (doc.solana_record_version || 1);
   if (mode === "batch" && revised) {
     const previous = {};
     for (const [k, v] of Object.entries(doc)) if (k.startsWith("solana_") && k !== "solana_history") previous[k] = v;
+    // keep the full old certificate in the history, wherever its parts were stored
+    Object.assign(previous, { solana_tx: cert.transaction, solana_hash: cert.hash, hash_version: cert.hash_version, solana_mode: cert.mode });
     await cases.updateOne(
       { _id: doc._id },
       { $set: { solana_status: STATUS.PENDING, solana_checked_at: new Date() }, $push: { solana_history: previous } }

@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from app.services import csv_heatmap
 from app.services.aggregations import _require_collection, case_match, normalize_state, record_id_of
+from app.services.certificates import fill_transactions
 
 PUBLIC_FIELDS = {
     "_id": 0,
@@ -55,7 +56,8 @@ def judge_cases(judge: str, state: str = "MA", date_range: str = "all", page: in
         coll = _require_collection()
         match = {"$and": [case_match(date_range, state, default_days=None), {"judge": judge}]}
         total = coll.count_documents(match)
-        docs = coll.find(match, PUBLIC_FIELDS).sort("file_date", -1).skip((page - 1) * page_size).limit(page_size)
+        docs = list(coll.find(match, PUBLIC_FIELDS).sort("file_date", -1).skip((page - 1) * page_size).limit(page_size))
+        fill_transactions(coll, docs)  # the transaction is on the record or on its batch
         return {"judge": judge, "state": state, "total": total, "page": page, "page_size": page_size, "cases": [_row(d) for d in docs], "source": "database"}
     except Exception:
         if state != "MA":
