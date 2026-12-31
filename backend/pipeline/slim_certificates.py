@@ -80,8 +80,14 @@ def run(db, apply: bool) -> dict:
     kept = defaultdict(list)
     saved = 0
 
-    for batch in batches.find({}, {"tx": 1, "status": 1, "record_ids": 1, "leaf_hashes": 1, "hash_version": 1}):
-        bid = batch["_id"]
+    # Batch ids first, then one batch at a time: a cursor left open while thousands of cases
+    # are updated times out on the server (CursorNotFound) after about 10 minutes.
+    batch_ids = [b["_id"] for b in batches.find({}, {"_id": 1}).sort("_id", 1)]
+    for n, bid in enumerate(batch_ids, 1):
+        batch = batches.find_one({"_id": bid}, {"tx": 1, "status": 1, "record_ids": 1, "leaf_hashes": 1, "hash_version": 1})
+        if batch is None:
+            continue
+        print(f"batch {n}/{len(batch_ids)}", end="\r", flush=True)
         ids, leaves = batch.get("record_ids"), batch.get("leaf_hashes")
         n_cases = cases.count_documents({"solana_batch_id": bid})
         problem = None
@@ -130,6 +136,7 @@ def run(db, apply: bool) -> dict:
             totals["moved"] += len(movable)
         saved += sum(field_bytes(d) for d in movable)
 
+    print(" " * 30, end="\r")
     unbatched = cases.count_documents({"solana_status": "certified", "solana_batch_id": {"$exists": False}})
     print(f"{verb}slim {totals['moved']} cases, saving about {saved / 1e6:.1f} MB of data")
     print(f"already slim: {totals['already_done']}; kept as they are: {totals['kept']}; certified outside a batch (untouched): {unbatched}")
